@@ -119,9 +119,21 @@ main { flex: 1; min-height: 0; padding: 0 var(--gap) var(--gap); display: flex; 
 #pane-right { flex: 1 1 0; }
 .panes.single #pane-left { flex: 1 1 0; }
 .panes.single #pane-right, .panes.single .splitter { display: none; }
-.splitter { flex: 0 0 12px; cursor: col-resize; position: relative; touch-action: none; outline: none; }
-.splitter::after { content: ""; position: absolute; top: 50%; left: 4px; width: 4px; height: 44px; margin-top: -22px; border-radius: 4px; background: var(--line); transition: background .12s, height .12s, margin .12s; }
-.splitter:hover::after, .splitter.dragging::after, .splitter:focus-visible::after { background: var(--accent); height: 80px; margin-top: -40px; }
+.splitter { flex: 0 0 16px; cursor: col-resize; position: relative; touch-action: none; outline: none; display: flex; align-items: center; justify-content: center; }
+/* linea guida a tutta altezza, visibile al passaggio e durante il trascinamento */
+.splitter::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: 50%; width: 2px; margin-left: -1px; border-radius: 2px; background: var(--accent); opacity: 0; transform: scaleY(.3); transition: opacity .18s, transform .25s ease; }
+.splitter:hover::before, .splitter.dragging::before, .splitter:focus-visible::before { opacity: .55; transform: scaleY(1); }
+/* maniglia sempre visibile con due colonne di puntini */
+.splitter .grip {
+  position: relative; z-index: 1; width: 12px; height: 46px; border-radius: 7px;
+  background-color: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
+  background-image: radial-gradient(circle, var(--muted) 1px, transparent 1.4px), radial-gradient(circle, var(--muted) 1px, transparent 1.4px);
+  background-size: 4px 6px, 4px 6px; background-repeat: repeat-y, repeat-y;
+  background-position: 1px 3px, 5px 3px; background-origin: content-box; background-clip: content-box; padding: 5px 0;
+  transition: height .2s ease, background-color .15s, border-color .15s, transform .15s;
+}
+.splitter:hover .grip, .splitter:focus-visible .grip { height: 64px; border-color: var(--accent); }
+.splitter.dragging .grip { height: 80px; border-color: var(--accent); background-color: var(--accent-soft); transform: scaleX(1.15); }
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing .pane-body { pointer-events: none; }
 
@@ -249,7 +261,7 @@ select:focus, input:focus { outline: 2px solid var(--accent-soft); border-color:
 .graph-wrap { position: relative; flex: 1; min-height: 0; background: var(--surface); }
 .graph-wrap:fullscreen { background: var(--bg); }
 .graph-viewport {
-  position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none;
+  position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
   background-image: radial-gradient(var(--surface-3) 1px, transparent 1px); background-size: 22px 22px;
 }
 .graph-viewport.grabbing { cursor: grabbing; }

@@ -492,6 +492,9 @@ class App {
 
   registerSW() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      // Se una versione nuova prende il controllo, avvisa: il contenuto aperto non viene toccato.
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) this.toast(t('updateReady')); });
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
   }

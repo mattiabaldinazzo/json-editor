@@ -57,6 +57,7 @@ const D = {
     editHint: 'Doppio clic per modificare. Invio conferma, Esc annulla.',
     deleteNode: 'Elimina', errNotString: 'Il contenuto non è una stringa JSON',
     offline: 'Pronto per l\'uso offline',
+    updateReady: 'Nuova versione disponibile: ricarica la pagina per usarla',
   },
   en: {
     appTitle: 'JSON Editor',
@@ -115,6 +116,7 @@ const D = {
     editHint: 'Double-click to edit. Enter confirms, Esc cancels.',
     deleteNode: 'Delete', errNotString: 'The content is not a JSON string',
     offline: 'Ready for offline use',
+    updateReady: 'New version available: reload the page to use it',
   },
 };
 

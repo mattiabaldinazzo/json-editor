@@ -54,6 +54,7 @@ export class GraphView {
     this.bindPanZoom();
     this.cardsEl.addEventListener('click', e => this.onClick(e));
     this.svg.addEventListener('click', e => {
+      if (this.suppressClick) return;
       const p = e.target.closest('[data-to]');
       if (p) this.selectCard(p.dataset.to, true);
     });
@@ -61,20 +62,35 @@ export class GraphView {
   }
 
   bindPanZoom() {
+    // Il trascinamento parte ovunque, anche sopra le schede. Sotto i 4 px resta un clic.
     let drag = null;
     this.vp.addEventListener('pointerdown', e => {
-      if (e.button !== 0 || e.target.closest('.gcard') || e.target.closest('[data-to]')) return;
-      drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty };
-      this.vp.setPointerCapture(e.pointerId);
-      this.vp.classList.add('grabbing');
+      if (e.button !== 0 || e.target.closest('.graph-tools')) return;
+      drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, id: e.pointerId, moved: false };
     });
     this.vp.addEventListener('pointermove', e => {
       if (!drag) return;
-      this.tx = drag.tx + e.clientX - drag.x;
-      this.ty = drag.ty + e.clientY - drag.y;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < 4) return;
+        drag.moved = true;
+        this.vp.setPointerCapture(drag.id);
+        this.vp.classList.add('grabbing');
+        window.getSelection()?.removeAllRanges();
+      }
+      this.tx = drag.tx + dx;
+      this.ty = drag.ty + dy;
       this.applyTransform();
     });
-    const end = () => { drag = null; this.vp.classList.remove('grabbing'); };
+    const end = () => {
+      if (drag && drag.moved) {
+        // Evita che il rilascio dopo un trascinamento conti come clic
+        this.suppressClick = true;
+        setTimeout(() => { this.suppressClick = false; }, 0);
+      }
+      drag = null;
+      this.vp.classList.remove('grabbing');
+    };
     this.vp.addEventListener('pointerup', end);
     this.vp.addEventListener('pointercancel', end);
     this.vp.addEventListener('wheel', e => {
@@ -258,6 +274,7 @@ export class GraphView {
   }
 
   onClick(e) {
+    if (this.suppressClick) return;
     const cardEl = e.target.closest('.gcard');
     if (!cardEl) return;
     const id = cardEl.dataset.id;
