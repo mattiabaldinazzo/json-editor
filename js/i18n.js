@@ -33,6 +33,7 @@ const D = {
     tlOrderAsc: 'Dal meno recente', tlOrderDesc: 'Dal più recente', tlEmpty: 'Mostra periodi vuoti',
     tlNoField: 'Nessun campo con date riconoscibili. Scegli comunque un campo dalla lista.',
     tlNodes: '{n} nodi', tlUnparsed: 'Valore non riconosciuto come data', tlDateLike: 'date', tlOpen: 'Mostra nell\'editor',
+    tlFields: 'Campi', tlFieldsHint: 'Scegli quali campi mostrare nelle card', tlFieldsSearch: 'Cerca campo', tlHidden: '+{n} campi nascosti', tlHidden1: '+1 campo nascosto',
     tlSummary: '{n} nodi con "{f}" da {a} a {b}', tlMonthOnly: 'Mesi senza anno', tlMore: 'Mostra altri {n}',
     diffTitle: 'Confronto', diffExit: 'Chiudi confronto', diffNormalize: 'Ordina chiavi e formatta entrambi',
     diffChanges: 'Differenze', diffNone: 'Nessuna differenza strutturale', diffInvalid: 'Almeno un lato non è JSON valido: confronto solo testuale.',
@@ -69,7 +70,7 @@ const D = {
     tourClickGraph: 'Ora clicca <b>Grafo</b>.',
     tourGraph: 'Il grafo parte dalla radice. Clicca la freccia su una riga per aprire quel ramo, trascina per spostarti, usa la rotellina per lo zoom.',
     tourClickTimeline: 'Infine clicca <b>Timeline</b>.',
-    tourTimeline: 'Scegli un campo data dal menu in alto. Qui <code>mese_pagamento</code> ordina i pagamenti dal meno recente al più recente, raggruppati per mese.',
+    tourTimeline: 'Scegli un campo data dal menu in alto. Qui <code>mese_pagamento</code> ordina i pagamenti dal meno recente al più recente, raggruppati per mese. Con <b>Campi</b> scegli cosa mostrare nelle card.',
     tourEndTitle: 'Tutto pronto', tourEnd: 'Puoi rivedere questo tour quando vuoi da questo pulsante.',
   },
   en: {
@@ -105,6 +106,7 @@ const D = {
     tlOrderAsc: 'Oldest first', tlOrderDesc: 'Newest first', tlEmpty: 'Show empty periods',
     tlNoField: 'No field with recognizable dates. You can still pick a field from the list.',
     tlNodes: '{n} nodes', tlUnparsed: 'Value not recognized as a date', tlDateLike: 'dates', tlOpen: 'Show in editor',
+    tlFields: 'Fields', tlFieldsHint: 'Choose which fields to show in the cards', tlFieldsSearch: 'Search field', tlHidden: '+{n} hidden fields', tlHidden1: '+1 hidden field',
     tlSummary: '{n} nodes with "{f}" from {a} to {b}', tlMonthOnly: 'Months without year', tlMore: 'Show {n} more',
     diffTitle: 'Compare', diffExit: 'Close compare', diffNormalize: 'Sort keys and format both',
     diffChanges: 'Differences', diffNone: 'No structural differences', diffInvalid: 'At least one side is not valid JSON: text comparison only.',
@@ -141,7 +143,7 @@ const D = {
     tourClickGraph: 'Now click <b>Graph</b>.',
     tourGraph: 'The graph starts from the root. Click the arrow on a row to open that branch, drag to move, use the wheel to zoom.',
     tourClickTimeline: 'Finally click <b>Timeline</b>.',
-    tourTimeline: 'Pick a date field from the menu at the top. Here <code>mese_pagamento</code> sorts payments from oldest to newest, grouped by month.',
+    tourTimeline: 'Pick a date field from the menu at the top. Here <code>mese_pagamento</code> sorts payments from oldest to newest, grouped by month. With <b>Fields</b> you choose what the cards show.',
     tourEndTitle: 'All set', tourEnd: 'You can replay this tour any time from this button.',
   },
 };

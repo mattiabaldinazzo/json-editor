@@ -53,6 +53,8 @@ export class TimelineView {
     this.desc = false;
     this.showEmpty = true;
     this.limit = PAGE;
+    // Campi mostrati nelle card, scelti per ogni campo data. Senza scelta: i primi 6.
+    this.shown = new Map();
     el.innerHTML = `
       <div class="view-bar">
         <label class="lbl">${t('tlField')}</label><select class="tl-field"></select>
@@ -63,6 +65,10 @@ export class TimelineView {
         </select>
         <button class="ib tl-order" title="${t('tlOrderAsc')}">${icon('arrowDown')}</button>
         <label class="chk"><input type="checkbox" class="tl-empty" checked> ${t('tlEmpty')}</label>
+        <div class="dd">
+          <button class="btn sm tl-fields-btn" title="${t('tlFieldsHint')}">${icon('columns', 15)} ${t('tlFields')} <span class="tl-fields-n"></span></button>
+          <div class="dd-menu tl-fields"></div>
+        </div>
         <span class="view-info"></span>
       </div>
       <div class="tl-scroll"><div class="tl-body"></div></div>`;
@@ -80,6 +86,11 @@ export class TimelineView {
       this.paint();
     };
     el.querySelector('.tl-empty').onchange = e => { this.showEmpty = e.target.checked; this.paint(); };
+    this.fieldsMenu = el.querySelector('.tl-fields');
+    this.fieldsBtn = el.querySelector('.tl-fields-btn');
+    this.fieldsBtn.onclick = e => { e.stopPropagation(); this.fieldsMenu.classList.toggle('open'); if (this.fieldsMenu.classList.contains('open')) this.paintFieldsMenu(); };
+    this.fieldsMenu.onclick = e => e.stopPropagation();
+    document.addEventListener('click', e => { if (!e.target.closest('.dd')) this.fieldsMenu.classList.remove('open'); });
     this.body.addEventListener('click', e => {
       const more = e.target.closest('[data-more]');
       if (more) { this.limit += PAGE; this.paint(); return; }
@@ -122,6 +133,13 @@ export class TimelineView {
     }
     const field = this.field;
     const items = collect(this.value, field).map(it => ({ ...it, d: parseDateValue(it.raw, field) }));
+    // Campi disponibili per le card, nell'ordine in cui compaiono, con il numero di nodi che li hanno
+    const counts = new Map();
+    for (const it of items) for (const k of Object.keys(it.obj)) if (k !== field) counts.set(k, (counts.get(k) || 0) + 1);
+    this.keys = [...counts.entries()].map(([key, count]) => ({ key, count }));
+    this.visible = this.visibleKeys();
+    this.fieldsBtn.querySelector('.tl-fields-n').textContent = `${[...this.visible].filter(k => counts.has(k)).length}/${this.keys.length}`;
+    this.fieldsBtn.disabled = !this.keys.length;
     const ok = items.filter(i => i.d);
     const bad = items.filter(i => !i.d);
     // Granularita automatica: quella piu frequente tra i valori
@@ -193,16 +211,52 @@ export class TimelineView {
     this.body.innerHTML = html.join('');
   }
 
+  visibleKeys() {
+    const chosen = this.shown.get(this.field);
+    if (chosen) return chosen;
+    return new Set(this.keys.slice(0, 6).map(k => k.key));
+  }
+
+  paintFieldsMenu() {
+    const vis = this.visibleKeys();
+    const search = this.keys.length > 10 ? `<input type="search" class="tl-fields-q" placeholder="${t('tlFieldsSearch')}">` : '';
+    this.fieldsMenu.innerHTML = `<div class="dd-actions"><button data-x="all">${t('showAll')}</button><button data-x="none">${t('hideAll')}</button></div>${search}<div class="tl-fields-list">` +
+      this.keys.map((k, i) => `<label class="chk" data-k="${escH(k.key.toLowerCase())}"><input type="checkbox" data-i="${i}"${vis.has(k.key) ? ' checked' : ''}> <span class="t-key">${escH(k.key)}</span> <span class="t-meta">${k.count}</span></label>`).join('') + '</div>';
+    const set = keys => { this.shown.set(this.field, new Set(keys)); this.paint(); };
+    this.fieldsMenu.querySelector('[data-x=all]').onclick = () => { set(this.keys.map(k => k.key)); this.paintFieldsMenu(); };
+    this.fieldsMenu.querySelector('[data-x=none]').onclick = () => { set([]); this.paintFieldsMenu(); };
+    this.fieldsMenu.querySelectorAll('input[type=checkbox]').forEach(cb => {
+      cb.onchange = () => {
+        const next = new Set(this.visibleKeys());
+        const k = this.keys[+cb.dataset.i].key;
+        if (cb.checked) next.add(k); else next.delete(k);
+        set(next);
+      };
+    });
+    const q = this.fieldsMenu.querySelector('.tl-fields-q');
+    if (q) {
+      q.oninput = () => {
+        const s = q.value.trim().toLowerCase();
+        this.fieldsMenu.querySelectorAll('.tl-fields-list .chk').forEach(l => { l.hidden = !!s && !l.dataset.k.includes(s); });
+      };
+      q.focus();
+    }
+  }
+
   card(it, field) {
     const p = JSON.stringify(it.path);
     const sel = this.selected === p ? ' sel' : '';
-    const others = Object.keys(it.obj).filter(k => k !== field).slice(0, 6).map(k => {
+    const vis = this.visible;
+    // Campi scelti, nell'ordine generale dei campi; quelli nascosti diventano un contatore
+    const present = Object.keys(it.obj).filter(k => k !== field);
+    const hidden = present.filter(k => !vis.has(k)).length;
+    const others = this.keys.map(k => k.key).filter(k => vis.has(k) && Object.prototype.hasOwnProperty.call(it.obj, k)).map(k => {
       const v = it.obj[k];
       const txt = isContainer(v) ? (isArr(v) ? `[${v.length}]` : `{${Object.keys(v).length}}`) : scalarText(v);
       const ty = isContainer(v) ? 'meta' : typeOf(v);
       return `<div class="tl-kv"><span class="t-key">${escH(k)}</span><span class="t-punc">: </span><span class="t-${ty}">${escH(txt.length > 80 ? txt.slice(0, 79) + '…' : txt)}</span></div>`;
     }).join('');
-    const more = Object.keys(it.obj).length - 1 > 6 ? `<div class="tl-kv t-meta">+${Object.keys(it.obj).length - 7}</div>` : '';
+    const more = hidden ? `<div class="tl-kv t-meta">${(hidden === 1 ? t('tlHidden1') : t('tlHidden', { n: hidden }))}</div>` : '';
     return `<div class="tl-card${sel}" data-p="${escH(p)}">
       <div class="tl-ch"><span class="tl-date t-${typeOf(it.raw)}">${escH(scalarText(it.raw))}</span><span class="tl-path">${escH(pathToString(it.path))}</span>
       <button class="ib sm" data-open="1" title="${t('tlOpen')}">${icon('editor', 14)}</button></div>${others}${more}</div>`;
