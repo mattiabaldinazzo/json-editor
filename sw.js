@@ -1,5 +1,5 @@
 // Service worker: rende l'app utilizzabile offline. Gestisce solo file dello stesso sito.
-const CACHE = 'json-editor-v5';
+const CACHE = 'json-editor-v6';
 const CORE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/boot.js', 'js/main.js', 'js/i18n.js', 'js/icons.js', 'js/pane.js', 'js/jsonparse.js', 'js/ops.js', 'js/path.js',

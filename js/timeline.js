@@ -31,17 +31,29 @@ function scanFields(root) {
   return [...stats.values()].filter(s => s.count > 0);
 }
 
+// Raccoglie i nodi che hanno il campo data, con gli oggetti dei livelli superiori.
+// Ogni livello ha un modello di percorso con gli indici generici, es. $.clienti[*], per raggruppare i campi.
 function collect(root, field) {
   const out = [];
-  const walk = (v, p) => {
-    if (isArr(v)) v.forEach((x, i) => { if (isContainer(x)) walk(x, [...p, i]); });
+  const seg = (gp, k) => (typeof k === 'number' ? gp + '[*]' : /^[A-Za-z_$][\w$]*$/.test(k) ? gp + '.' + k : gp + "['" + k + "']");
+  const walk = (v, p, gp, anc) => {
+    if (isArr(v)) v.forEach((x, i) => { if (isContainer(x)) walk(x, [...p, i], seg(gp, i), anc); });
     else if (isObj(v)) {
-      if (Object.prototype.hasOwnProperty.call(v, field) && !isContainer(v[field])) out.push({ path: p, obj: v, raw: v[field], ord: out.length });
-      for (const k of Object.keys(v)) if (isContainer(v[k])) walk(v[k], [...p, k]);
+      if (Object.prototype.hasOwnProperty.call(v, field) && !isContainer(v[field])) out.push({ path: p, obj: v, raw: v[field], ord: out.length, anc });
+      for (const k of Object.keys(v)) {
+        if (isContainer(v[k])) walk(v[k], [...p, k], seg(gp, k), [{ obj: v, pattern: gp, via: k }, ...anc]);
+      }
     }
   };
-  walk(root, []);
+  walk(root, [], '$', []);
   return out;
+}
+
+// Nome breve di un livello: l'ultimo segmento del modello, senza [*]
+function levelName(pattern) {
+  if (pattern === '$') return t('tlRoot');
+  const m = /(?:\.([^.[\]]+)|\['([^']+)'\])(?:\[\*\])*$/.exec(pattern);
+  return m ? (m[1] || m[2]) : pattern;
 }
 
 export class TimelineView {
@@ -134,11 +146,27 @@ export class TimelineView {
     const field = this.field;
     const items = collect(this.value, field).map(it => ({ ...it, d: parseDateValue(it.raw, field) }));
     // Campi disponibili per le card, nell'ordine in cui compaiono, con il numero di nodi che li hanno
-    const counts = new Map();
-    for (const it of items) for (const k of Object.keys(it.obj)) if (k !== field) counts.set(k, (counts.get(k) || 0) + 1);
-    this.keys = [...counts.entries()].map(([key, count]) => ({ key, count }));
+    // Campi del nodo (gruppo vuoto) e campi dei livelli superiori (gruppo = modello del livello)
+    const map = new Map();
+    const add = (id, key, group, depth) => {
+      let e = map.get(id);
+      if (!e) { e = { id, key, group, depth, count: 0 }; map.set(id, e); }
+      e.count++;
+    };
+    for (const it of items) {
+      for (const k of Object.keys(it.obj)) if (k !== field) add('n\u0000' + k, k, '', 0);
+      it.anc.forEach((a, d) => {
+        for (const k of Object.keys(a.obj)) if (k !== a.via) add('a\u0000' + a.pattern + '\u0000' + k, k, a.pattern, d + 1);
+      });
+    }
+    // Prima i campi del nodo, poi i livelli dal piu vicino alla radice
+    const all = [...map.values()];
+    const minDepth = new Map();
+    for (const e of all) if (e.group) minDepth.set(e.group, Math.min(minDepth.get(e.group) ?? 99, e.depth));
+    const levels = [...minDepth.entries()].sort((a, b) => a[1] - b[1]).map(g => g[0]);
+    this.keys = [...all.filter(e => !e.group), ...levels.flatMap(g => all.filter(e => e.group === g))];
     this.visible = this.visibleKeys();
-    this.fieldsBtn.querySelector('.tl-fields-n').textContent = `${[...this.visible].filter(k => counts.has(k)).length}/${this.keys.length}`;
+    this.fieldsBtn.querySelector('.tl-fields-n').textContent = `${this.keys.filter(k => this.visible.has(k.id)).length}/${this.keys.length}`;
     this.fieldsBtn.disabled = !this.keys.length;
     const ok = items.filter(i => i.d);
     const bad = items.filter(i => !i.d);
@@ -214,22 +242,30 @@ export class TimelineView {
   visibleKeys() {
     const chosen = this.shown.get(this.field);
     if (chosen) return chosen;
-    return new Set(this.keys.slice(0, 6).map(k => k.key));
+    return new Set(this.keys.filter(k => !k.group).slice(0, 6).map(k => k.id));
   }
 
   paintFieldsMenu() {
     const vis = this.visibleKeys();
     const search = this.keys.length > 10 ? `<input type="search" class="tl-fields-q" placeholder="${t('tlFieldsSearch')}">` : '';
-    this.fieldsMenu.innerHTML = `<div class="dd-actions"><button data-x="all">${t('showAll')}</button><button data-x="none">${t('hideAll')}</button></div>${search}<div class="tl-fields-list">` +
-      this.keys.map((k, i) => `<label class="chk" data-k="${escH(k.key.toLowerCase())}"><input type="checkbox" data-i="${i}"${vis.has(k.key) ? ' checked' : ''}> <span class="t-key">${escH(k.key)}</span> <span class="t-meta">${k.count}</span></label>`).join('') + '</div>';
-    const set = keys => { this.shown.set(this.field, new Set(keys)); this.paint(); };
-    this.fieldsMenu.querySelector('[data-x=all]').onclick = () => { set(this.keys.map(k => k.key)); this.paintFieldsMenu(); };
+    let last = null;
+    const rows = this.keys.map((k, i) => {
+      let head = '';
+      if (k.group !== last) {
+        head = `<div class="tl-fields-group" data-g="${escH(k.group)}">${!k.group ? t('tlNodeFields') : k.group === '$' ? `${t('tlRootLevel')} <code>$</code>` : `${t('tlLevelUp')}: <code>${escH(k.group)}</code>`}</div>`;
+        last = k.group;
+      }
+      return head + `<label class="chk" data-k="${escH((k.key + ' ' + k.group).toLowerCase())}" data-g="${escH(k.group)}"><input type="checkbox" data-i="${i}"${vis.has(k.id) ? ' checked' : ''}> <span class="t-key">${escH(k.key)}</span> <span class="t-meta">${k.count}</span></label>`;
+    }).join('');
+    this.fieldsMenu.innerHTML = `<div class="dd-actions"><button data-x="all">${t('showAll')}</button><button data-x="none">${t('hideAll')}</button></div>${search}<div class="tl-fields-list">${rows}</div>`;
+    const set = ids => { this.shown.set(this.field, new Set(ids)); this.paint(); };
+    this.fieldsMenu.querySelector('[data-x=all]').onclick = () => { set(this.keys.map(k => k.id)); this.paintFieldsMenu(); };
     this.fieldsMenu.querySelector('[data-x=none]').onclick = () => { set([]); this.paintFieldsMenu(); };
     this.fieldsMenu.querySelectorAll('input[type=checkbox]').forEach(cb => {
       cb.onchange = () => {
         const next = new Set(this.visibleKeys());
-        const k = this.keys[+cb.dataset.i].key;
-        if (cb.checked) next.add(k); else next.delete(k);
+        const id = this.keys[+cb.dataset.i].id;
+        if (cb.checked) next.add(id); else next.delete(id);
         set(next);
       };
     });
@@ -237,7 +273,12 @@ export class TimelineView {
     if (q) {
       q.oninput = () => {
         const s = q.value.trim().toLowerCase();
-        this.fieldsMenu.querySelectorAll('.tl-fields-list .chk').forEach(l => { l.hidden = !!s && !l.dataset.k.includes(s); });
+        const shownGroups = new Set();
+        this.fieldsMenu.querySelectorAll('.tl-fields-list .chk').forEach(l => {
+          l.hidden = !!s && !l.dataset.k.includes(s);
+          if (!l.hidden) shownGroups.add(l.dataset.g);
+        });
+        this.fieldsMenu.querySelectorAll('.tl-fields-group').forEach(h => { h.hidden = !shownGroups.has(h.dataset.g); });
       };
       q.focus();
     }
@@ -247,19 +288,30 @@ export class TimelineView {
     const p = JSON.stringify(it.path);
     const sel = this.selected === p ? ' sel' : '';
     const vis = this.visible;
-    // Campi scelti, nell'ordine generale dei campi; quelli nascosti diventano un contatore
-    const present = Object.keys(it.obj).filter(k => k !== field);
-    const hidden = present.filter(k => !vis.has(k)).length;
-    const others = this.keys.map(k => k.key).filter(k => vis.has(k) && Object.prototype.hasOwnProperty.call(it.obj, k)).map(k => {
-      const v = it.obj[k];
+    const line = (label, v, title) => {
       const txt = isContainer(v) ? (isArr(v) ? `[${v.length}]` : `{${Object.keys(v).length}}`) : scalarText(v);
       const ty = isContainer(v) ? 'meta' : typeOf(v);
-      return `<div class="tl-kv"><span class="t-key">${escH(k)}</span><span class="t-punc">: </span><span class="t-${ty}">${escH(txt.length > 80 ? txt.slice(0, 79) + '…' : txt)}</span></div>`;
-    }).join('');
+      return `<div class="tl-kv"${title ? ` title="${escH(title)}"` : ''}>${label}<span class="t-punc">: </span><span class="t-${ty}">${escH(txt.length > 80 ? txt.slice(0, 79) + '\u2026' : txt)}</span></div>`;
+    };
+    // Valori dei livelli superiori di questo nodo, per modello di livello
+    const ancBy = new Map(it.anc.map(a => [a.pattern, a]));
+    let hidden = 0;
+    const rows = [];
+    for (const k of this.keys) {
+      if (!k.group) {
+        if (!Object.prototype.hasOwnProperty.call(it.obj, k.key)) continue;
+        if (vis.has(k.id)) rows.push(line(`<span class="t-key">${escH(k.key)}</span>`, it.obj[k.key]));
+        else hidden++;
+      } else {
+        const a = ancBy.get(k.group);
+        if (!a || k.key === a.via || !Object.prototype.hasOwnProperty.call(a.obj, k.key)) continue;
+        if (vis.has(k.id)) rows.push(line(`<span class="tl-up">${escH(levelName(k.group))} \u203a </span><span class="t-key">${escH(k.key)}</span>`, a.obj[k.key], k.group + '.' + k.key));
+      }
+    }
     const more = hidden ? `<div class="tl-kv t-meta">${(hidden === 1 ? t('tlHidden1') : t('tlHidden', { n: hidden }))}</div>` : '';
     return `<div class="tl-card${sel}" data-p="${escH(p)}">
       <div class="tl-ch"><span class="tl-date t-${typeOf(it.raw)}">${escH(scalarText(it.raw))}</span><span class="tl-path">${escH(pathToString(it.path))}</span>
-      <button class="ib sm" data-open="1" title="${t('tlOpen')}">${icon('editor', 14)}</button></div>${others}${more}</div>`;
+      <button class="ib sm" data-open="1" title="${t('tlOpen')}">${icon('editor', 14)}</button></div>${rows.join('')}${more}</div>`;
   }
 
   destroy() {}
