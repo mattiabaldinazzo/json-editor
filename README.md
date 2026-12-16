@@ -31,7 +31,8 @@ Editor JSON evoluto che funziona interamente nel browser. Nessun server, nessun 
 - Numeri grandi senza perdita di precisione: `90071992547409931234` resta tale in tutte le viste e operazioni.
 - JSONC opzionale: commenti e virgole finali.
 - Link di condivisione con i dati compressi nel frammento `#` dell'indirizzo.
-- Tema chiaro e scuro, interfaccia in italiano e inglese, dimensione del testo e rientro configurabili.
+- Tour guidato alla prima apertura (Applica, poi Albero, Tabella, Grafo e Timeline), da rivedere con il pulsante ? in alto.
+- Tema chiaro di default, tema scuro o automatico dalle impostazioni. Interfaccia in italiano e inglese, dimensione del testo e rientro configurabili.
 - Funziona offline e si può installare come app.
 
 ## Privacy
@@ -41,7 +42,7 @@ Il vincolo "nessun dato in uscita" è imposto dal browser, non solo dal codice:
 - Tutte le librerie e i font sono nel repository. Non ci sono CDN, analytics o script di terze parti.
 - La validazione JSON non scarica schemi remoti.
 - Il link di condivisione mette i dati dopo `#`: i browser non inviano mai questa parte al server. Chi riceve il link però può leggerli, e il link resta nella cronologia del browser.
-- Nel `localStorage` restano solo le impostazioni (tema, lingua, dimensione del testo). Il contenuto dei pannelli non viene salvato.
+- Nel `localStorage` restano solo le impostazioni (tema, lingua, dimensione del testo) e il segno che il tour è stato visto. Il contenuto dei pannelli non viene salvato.
 
 ## Scorciatoie
 
@@ -91,6 +92,7 @@ js/graph.js           vista Grafo
 js/timeline.js        vista Timeline
 js/dates.js           riconoscimento delle date
 js/diff.js            confronto
+js/tour.js            tour guidato della prima apertura
 js/convert.js         import ed export dei formati
 js/xlsx.js            lettura e scrittura Excel senza librerie esterne
 sw.js                 uso offline

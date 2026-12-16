@@ -215,7 +215,8 @@ export class Pane {
     this.viewHost.hidden = isEd;
     if (isEd) {
       this.editor.layout();
-      if (this.selectedPath) this.revealInEditor(this.selectedPath, false);
+      // La radice non va selezionata: evidenzierebbe tutto il documento
+      if (this.selectedPath && this.selectedPath.length) this.revealInEditor(this.selectedPath, false);
       return;
     }
     if (!this.views[id]) {

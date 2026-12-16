@@ -8,13 +8,16 @@ import { formatText, minifyText, deepParseText, sortKeysText, stringifyText, une
 import { IMPORT_ACCEPT, EXPORT_FORMATS, exportValue } from './convert.js';
 import { runQuery } from './path.js';
 import { SAMPLE } from './sample.js';
+import { Tour, tourDone } from './tour.js';
 
-const DEFAULTS = { lang: 'auto', theme: 'auto', fontSize: 14, indent: '2', jsonc: false, deepOnFormat: false, wrap: false, minimap: false, dual: true, sync: false, split: 50 };
+const DEFAULTS = { v: 2, lang: 'auto', theme: 'light', fontSize: 14, indent: '2', jsonc: false, deepOnFormat: false, wrap: false, minimap: false, dual: true, sync: false, split: 50 };
 const KEY = 'json-editor.settings';
 
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* ignora */ }
+  // Versione 1: il tema predefinito era "automatico". Ora si parte dal tema chiaro.
+  if (!s.v || s.v < 2) { if (!s.theme || s.theme === 'auto') s.theme = 'light'; s.v = 2; }
   return Object.assign({}, DEFAULTS, s);
 }
 
@@ -109,6 +112,9 @@ class App {
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.applyTheme());
     document.body.classList.remove('loading');
     this.registerSW();
+    this.tour = new Tour(this);
+    // Alla prima apertura parte il tour, ma non se la pagina arriva da un link condiviso
+    if (!tourDone() && !fromHash) setTimeout(() => this.tour.start(), 400);
   }
 
   buildShell() {
@@ -125,6 +131,7 @@ class App {
         <span class="sep"></span>
         <button class="ib" data-app="share" title="${t('share')}">${icon('share')}</button>
         <button class="ib" data-app="keys" title="${t('shortcuts')}">${icon('keyboard')}</button>
+        <button class="ib" data-app="tour" title="${t('tour')}">${icon('help')}</button>
         <button class="ib" data-app="theme"></button>
         <button class="ib" data-app="settings" title="${t('settings')}">${icon('gear')}</button>
       </div>`;
@@ -135,6 +142,7 @@ class App {
       compare: () => this.toggleCompare(!this.comparing),
       share: () => this.share(),
       keys: () => this.showShortcuts(),
+      tour: () => this.tour.start(),
       theme: () => { this.settings.theme = this.resolvedTheme() === 'dark' ? 'light' : 'dark'; this.saveSettings(); this.applyTheme(); },
       settings: () => this.showSettings(),
     };
