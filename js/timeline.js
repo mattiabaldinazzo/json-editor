@@ -6,6 +6,7 @@ import { t, getLang } from './i18n.js';
 
 const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const PAGE = 300;
+const lvUp = n => (n === 1 ? t('tlLevelUp1') : t('tlLevelsUp', { n }));
 
 // Statistiche dei campi presenti negli oggetti: quante volte compaiono e quante volte sono date.
 function scanFields(root) {
@@ -75,7 +76,7 @@ export class TimelineView {
           <option value="auto">${t('tlAuto')}</option><option value="year">${t('tlYear')}</option>
           <option value="month">${t('tlMonth')}</option><option value="day">${t('tlDay')}</option>
         </select>
-        <button class="ib tl-order" title="${t('tlOrderAsc')}">${icon('arrowDown')}</button>
+        <select class="tl-order" title="${t('tlOrder')}"><option value="asc">${t('tlOrderAsc')}</option><option value="desc">${t('tlOrderDesc')}</option></select>
         <label class="chk"><input type="checkbox" class="tl-empty" checked> ${t('tlEmpty')}</label>
         <div class="dd">
           <button class="btn sm tl-fields-btn" title="${t('tlFieldsHint')}">${icon('columns', 15)} ${t('tlFields')} <span class="tl-fields-n"></span></button>
@@ -91,12 +92,7 @@ export class TimelineView {
     this.info = el.querySelector('.view-info');
     this.fieldSel.onchange = () => { this.field = this.fieldSel.value || null; this.limit = PAGE; this.paint(); };
     this.granSel.onchange = () => { this.gran = this.granSel.value; this.paint(); };
-    this.orderBtn.onclick = () => {
-      this.desc = !this.desc;
-      this.orderBtn.innerHTML = this.desc ? icon('arrowUp') : icon('arrowDown');
-      this.orderBtn.title = this.desc ? t('tlOrderDesc') : t('tlOrderAsc');
-      this.paint();
-    };
+    this.orderBtn.onchange = () => { this.desc = this.orderBtn.value === 'desc'; this.paint(); };
     el.querySelector('.tl-empty').onchange = e => { this.showEmpty = e.target.checked; this.paint(); };
     this.fieldsMenu = el.querySelector('.tl-fields');
     this.fieldsBtn = el.querySelector('.tl-fields-btn');
@@ -146,25 +142,26 @@ export class TimelineView {
     const field = this.field;
     const items = collect(this.value, field).map(it => ({ ...it, d: parseDateValue(it.raw, field) }));
     // Campi disponibili per le card, nell'ordine in cui compaiono, con il numero di nodi che li hanno
-    // Campi del nodo (gruppo vuoto) e campi dei livelli superiori (gruppo = modello del livello)
+    // Campi del nodo (livello 0) e valori semplici dei livelli superiori, raggruppati per distanza dal nodo.
+    // La distanza conta gli oggetti che contengono il nodo: 1 = il piu vicino. I rami fratelli non sono elencati.
     const map = new Map();
-    const add = (id, key, group, depth) => {
+    this.levelPatterns = new Map();
+    const add = (id, key, level) => {
       let e = map.get(id);
-      if (!e) { e = { id, key, group, depth, count: 0 }; map.set(id, e); }
+      if (!e) { e = { id, key, level, count: 0 }; map.set(id, e); }
       e.count++;
     };
     for (const it of items) {
-      for (const k of Object.keys(it.obj)) if (k !== field) add('n\u0000' + k, k, '', 0);
+      for (const k of Object.keys(it.obj)) if (k !== field) add('0\u0000' + k, k, 0);
       it.anc.forEach((a, d) => {
-        for (const k of Object.keys(a.obj)) if (k !== a.via) add('a\u0000' + a.pattern + '\u0000' + k, k, a.pattern, d + 1);
+        const level = d + 1;
+        let pm = this.levelPatterns.get(level);
+        if (!pm) { pm = new Map(); this.levelPatterns.set(level, pm); }
+        pm.set(a.pattern, (pm.get(a.pattern) || 0) + 1);
+        for (const k of Object.keys(a.obj)) if (k !== a.via && !isContainer(a.obj[k])) add(level + '\u0000' + k, k, level);
       });
     }
-    // Prima i campi del nodo, poi i livelli dal piu vicino alla radice
-    const all = [...map.values()];
-    const minDepth = new Map();
-    for (const e of all) if (e.group) minDepth.set(e.group, Math.min(minDepth.get(e.group) ?? 99, e.depth));
-    const levels = [...minDepth.entries()].sort((a, b) => a[1] - b[1]).map(g => g[0]);
-    this.keys = [...all.filter(e => !e.group), ...levels.flatMap(g => all.filter(e => e.group === g))];
+    this.keys = [...map.values()].sort((x, y) => x.level - y.level);
     this.visible = this.visibleKeys();
     this.fieldsBtn.querySelector('.tl-fields-n').textContent = `${this.keys.filter(k => this.visible.has(k.id)).length}/${this.keys.length}`;
     this.fieldsBtn.disabled = !this.keys.length;
@@ -242,7 +239,18 @@ export class TimelineView {
   visibleKeys() {
     const chosen = this.shown.get(this.field);
     if (chosen) return chosen;
-    return new Set(this.keys.filter(k => !k.group).slice(0, 6).map(k => k.id));
+    return new Set(this.keys.filter(k => k.level === 0).slice(0, 6).map(k => k.id));
+  }
+
+  // Intestazione di un livello: distanza dal nodo e percorso (o quanti percorsi diversi)
+  levelHeader(level) {
+    if (!level) return t('tlNodeFields');
+    const pm = this.levelPatterns.get(level) || new Map();
+    const pats = [...pm.keys()];
+    const label = lvUp(level);
+    if (pats.length === 1) return `${label} \u00b7 <code>${escH(pats[0])}</code>`;
+    const list = pats.slice(0, 8).join('\n') + (pats.length > 8 ? '\n\u2026' : '');
+    return `${label} \u00b7 <span class="tl-pats" title="${escH(list)}">${t('tlPaths', { n: pats.length })}</span>`;
   }
 
   paintFieldsMenu() {
@@ -251,11 +259,12 @@ export class TimelineView {
     let last = null;
     const rows = this.keys.map((k, i) => {
       let head = '';
-      if (k.group !== last) {
-        head = `<div class="tl-fields-group" data-g="${escH(k.group)}">${!k.group ? t('tlNodeFields') : k.group === '$' ? `${t('tlRootLevel')} <code>$</code>` : `${t('tlLevelUp')}: <code>${escH(k.group)}</code>`}</div>`;
-        last = k.group;
+      if (k.level !== last) {
+        head = `<div class="tl-fields-group" data-g="${k.level}">${this.levelHeader(k.level)}</div>`;
+        last = k.level;
       }
-      return head + `<label class="chk" data-k="${escH((k.key + ' ' + k.group).toLowerCase())}" data-g="${escH(k.group)}"><input type="checkbox" data-i="${i}"${vis.has(k.id) ? ' checked' : ''}> <span class="t-key">${escH(k.key)}</span> <span class="t-meta">${k.count}</span></label>`;
+      const tag = k.level ? `<span class="tl-lv" title="${escH(lvUp(k.level))}">\u2191${k.level}</span>` : '';
+      return head + `<label class="chk" data-k="${escH(k.key.toLowerCase())}" data-g="${k.level}"><input type="checkbox" data-i="${i}"${vis.has(k.id) ? ' checked' : ''}> ${tag}<span class="t-key">${escH(k.key)}</span> <span class="t-meta">${k.count}</span></label>`;
     }).join('');
     this.fieldsMenu.innerHTML = `<div class="dd-actions"><button data-x="all">${t('showAll')}</button><button data-x="none">${t('hideAll')}</button></div>${search}<div class="tl-fields-list">${rows}</div>`;
     const set = ids => { this.shown.set(this.field, new Set(ids)); this.paint(); };
@@ -293,19 +302,18 @@ export class TimelineView {
       const ty = isContainer(v) ? 'meta' : typeOf(v);
       return `<div class="tl-kv"${title ? ` title="${escH(title)}"` : ''}>${label}<span class="t-punc">: </span><span class="t-${ty}">${escH(txt.length > 80 ? txt.slice(0, 79) + '\u2026' : txt)}</span></div>`;
     };
-    // Valori dei livelli superiori di questo nodo, per modello di livello
-    const ancBy = new Map(it.anc.map(a => [a.pattern, a]));
     let hidden = 0;
     const rows = [];
     for (const k of this.keys) {
-      if (!k.group) {
+      if (k.level === 0) {
         if (!Object.prototype.hasOwnProperty.call(it.obj, k.key)) continue;
         if (vis.has(k.id)) rows.push(line(`<span class="t-key">${escH(k.key)}</span>`, it.obj[k.key]));
         else hidden++;
       } else {
-        const a = ancBy.get(k.group);
-        if (!a || k.key === a.via || !Object.prototype.hasOwnProperty.call(a.obj, k.key)) continue;
-        if (vis.has(k.id)) rows.push(line(`<span class="tl-up">${escH(levelName(k.group))} \u203a </span><span class="t-key">${escH(k.key)}</span>`, a.obj[k.key], k.group + '.' + k.key));
+        const a = it.anc[k.level - 1];
+        if (!a || !vis.has(k.id) || k.key === a.via || !Object.prototype.hasOwnProperty.call(a.obj, k.key) || isContainer(a.obj[k.key])) continue;
+        const title = lvUp(k.level) + ': ' + a.pattern + ' \u203a ' + k.key;
+        rows.push(line(`<span class="tl-lv">\u2191${k.level}</span><span class="tl-up">${escH(levelName(a.pattern))} \u203a </span><span class="t-key">${escH(k.key)}</span>`, a.obj[k.key], title));
       }
     }
     const more = hidden ? `<div class="tl-kv t-meta">${(hidden === 1 ? t('tlHidden1') : t('tlHidden', { n: hidden }))}</div>` : '';

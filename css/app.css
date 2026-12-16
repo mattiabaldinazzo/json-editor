@@ -326,6 +326,8 @@ select:focus, input:focus { outline: 2px solid var(--accent-soft); border-color:
 .tl-fields-group:first-child { border-top: 0; margin-top: 0; padding-top: 2px; }
 .tl-fields-group code { text-transform: none; font-family: var(--mono); font-weight: 500; letter-spacing: 0; color: var(--text); }
 .tl-up { color: var(--muted); }
+.tl-lv { display: inline-block; font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; margin-right: 5px; line-height: 1.5; }
+.tl-pats { text-transform: none; font-weight: 500; letter-spacing: 0; color: var(--text); text-decoration: underline dotted; cursor: help; }
 .tl-fields { max-width: 360px; }
 .btn:disabled { opacity: .5; cursor: default; }
 
