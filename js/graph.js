@@ -1,0 +1,330 @@
+// Vista a grafo: una scheda per ogni oggetto o array, collegate da curve. Pan, zoom, adatta, schermo intero.
+import { isArr, isObj, isContainer, scalarText, typeOf, pathKey, stringify } from './jsonparse.js';
+import { icon } from './icons.js';
+import { t } from './i18n.js';
+
+const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const MAX_CARDS = 3000;
+const INITIAL_BUDGET = 250;
+const MAX_ROWS = 150;
+
+function inlineArray(v) {
+  if (!isArr(v) || v.length > 12 || v.some(isContainer)) return null;
+  const s = '[' + v.map(scalarText).join(', ') + ']';
+  return s.length <= 64 ? s : null;
+}
+
+export class GraphView {
+  constructor(el, ctx) {
+    this.el = el;
+    this.ctx = ctx;
+    this.collapsed = new Set();
+    this.initialized = false;
+    this.tx = 40; this.ty = 40; this.k = 1;
+    this.highlight = null;
+    el.innerHTML = `
+      <div class="graph-wrap">
+        <div class="graph-viewport"><div class="graph-stage"><svg class="graph-edges"></svg><div class="graph-cards"></div></div></div>
+        <div class="graph-tools">
+          <button class="ib" data-a="full" title="${t('fullscreen')}">${icon('fullscreen')}</button>
+          <button class="ib" data-a="fit" title="${t('fit')}">${icon('fit')}</button>
+          <button class="ib" data-a="in" title="${t('zoomIn')}">${icon('zoomIn')}</button>
+          <button class="ib" data-a="out" title="${t('zoomOut')}">${icon('zoomOut')}</button>
+          <button class="ib" data-a="expand" title="${t('expandAll')}">${icon('expand')}</button>
+          <button class="ib" data-a="collapse" title="${t('collapseAll')}">${icon('collapse')}</button>
+        </div>
+        <div class="graph-note"></div>
+      </div>`;
+    this.wrap = el.querySelector('.graph-wrap');
+    this.vp = el.querySelector('.graph-viewport');
+    this.stage = el.querySelector('.graph-stage');
+    this.svg = el.querySelector('.graph-edges');
+    this.cardsEl = el.querySelector('.graph-cards');
+    this.note = el.querySelector('.graph-note');
+    const act = {
+      full: () => { if (document.fullscreenElement) document.exitFullscreen(); else this.wrap.requestFullscreen?.(); },
+      fit: () => this.fit(),
+      in: () => this.zoomAt(1.25),
+      out: () => this.zoomAt(0.8),
+      expand: () => { this.collapsed.clear(); this.rebuild(); this.fit(); },
+      collapse: () => { this.collapseAll(); this.rebuild(); this.fit(); },
+    };
+    el.querySelectorAll('.graph-tools [data-a]').forEach(b => { b.onclick = () => act[b.dataset.a](); });
+    this.bindPanZoom();
+    this.cardsEl.addEventListener('click', e => this.onClick(e));
+    this.svg.addEventListener('click', e => {
+      const p = e.target.closest('[data-to]');
+      if (p) this.selectCard(p.dataset.to, true);
+    });
+    document.addEventListener('fullscreenchange', () => setTimeout(() => this.fit(), 50));
+  }
+
+  bindPanZoom() {
+    let drag = null;
+    this.vp.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.target.closest('.gcard') || e.target.closest('[data-to]')) return;
+      drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty };
+      this.vp.setPointerCapture(e.pointerId);
+      this.vp.classList.add('grabbing');
+    });
+    this.vp.addEventListener('pointermove', e => {
+      if (!drag) return;
+      this.tx = drag.tx + e.clientX - drag.x;
+      this.ty = drag.ty + e.clientY - drag.y;
+      this.applyTransform();
+    });
+    const end = () => { drag = null; this.vp.classList.remove('grabbing'); };
+    this.vp.addEventListener('pointerup', end);
+    this.vp.addEventListener('pointercancel', end);
+    this.vp.addEventListener('wheel', e => {
+      e.preventDefault();
+      const r = this.vp.getBoundingClientRect();
+      const speed = e.ctrlKey ? 0.012 : 0.0025;
+      const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : speed));
+      this.zoomAt(f, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+  }
+
+  zoomAt(f, cx, cy) {
+    if (cx === undefined) { cx = this.vp.clientWidth / 2; cy = this.vp.clientHeight / 2; }
+    const k = Math.min(3, Math.max(0.05, this.k * f));
+    const real = k / this.k;
+    this.tx = cx - (cx - this.tx) * real;
+    this.ty = cy - (cy - this.ty) * real;
+    this.k = k;
+    this.applyTransform();
+  }
+
+  applyTransform() { this.stage.style.transform = `translate(${this.tx}px,${this.ty}px) scale(${this.k})`; }
+
+  render(state) {
+    if (!state.ok) { this.value = undefined; this.cardsEl.innerHTML = `<div class="view-msg">${escH(state.empty ? t('emptyForView') : t('invalidForView'))}</div>`; this.svg.innerHTML = ''; this.note.textContent = ''; this.stage.style.transform = 'none'; return; }
+    const first = !this.initialized || this.value === undefined;
+    this.value = state.value;
+    if (!this.initialized) { this.initCollapse(); this.initialized = true; }
+    this.rebuild();
+    if (first) requestAnimationFrame(() => this.fit());
+  }
+
+  childrenOf(v) {
+    if (isArr(v)) return v.map((x, i) => [i, x]);
+    if (isObj(v)) return Object.keys(v).map(k => [k, v[k]]);
+    return [];
+  }
+
+  initCollapse() {
+    this.collapsed = new Set();
+    if (!isContainer(this.value)) return;
+    let count = 1;
+    const queue = [[[], this.value]];
+    while (queue.length) {
+      const [p, v] = queue.shift();
+      const kids = this.childrenOf(v).slice(0, MAX_ROWS).filter(([, x]) => isContainer(x) && !inlineArray(x));
+      if (count + kids.length > INITIAL_BUDGET) { this.collapsed.add(pathKey(p)); continue; }
+      count += kids.length;
+      for (const [k, x] of kids) queue.push([[...p, k], x]);
+    }
+  }
+
+  collapseAll() {
+    this.collapsed = new Set();
+    const walk = (v, p) => {
+      if (!isContainer(v)) return;
+      this.collapsed.add(pathKey(p));
+      for (const [k, x] of this.childrenOf(v)) if (isContainer(x)) walk(x, [...p, k]);
+    };
+    walk(this.value, []);
+  }
+
+  measure(text) {
+    if (!this.ctx2d) {
+      this.ctx2d = document.createElement('canvas').getContext('2d');
+    }
+    this.ctx2d.font = `${this.fs}px ${getComputedStyle(document.body).getPropertyValue('--mono') || 'monospace'}`;
+    return this.ctx2d.measureText(text).width;
+  }
+
+  rebuild() {
+    if (this.value === undefined) return;
+    this.fs = Math.max(11, this.ctx.settings.fontSize - 1);
+    const rowH = Math.round(this.fs * 1.75), headH = Math.round(this.fs * 2.2);
+    this.rowH = rowH; this.headH = headH;
+    const cards = [];
+    const byId = new Map();
+    let total = 0;
+    let truncated = false;
+    const make = (v, p, label, parent) => {
+      total++;
+      if (cards.length >= MAX_CARDS) { truncated = true; return null; }
+      const id = pathKey(p);
+      const card = { id, path: p, label, parent, rows: [], kids: [], v };
+      cards.push(card);
+      byId.set(id, card);
+      if (!isContainer(v)) {
+        card.rows.push({ key: '', text: scalarText(v), type: typeOf(v) });
+      } else {
+        const all = this.childrenOf(v);
+        const items = all.slice(0, MAX_ROWS);
+        const open = !this.collapsed.has(id);
+        for (const [k, x] of items) {
+          const row = { key: k, isIdx: typeof k === 'number' };
+          const inl = inlineArray(x);
+          if (isContainer(x) && !inl) {
+            const n = isArr(x) ? x.length : Object.keys(x).length;
+            row.text = isArr(x) ? `[${n}]` : `{${n}}`;
+            row.type = 'meta';
+            row.childId = pathKey([...p, k]);
+            if (open) {
+              const ch = make(x, [...p, k], typeof k === 'number' ? `${label}[${k}]` : String(k), card);
+              if (ch) card.kids.push({ card: ch, rowIndex: card.rows.length });
+            }
+          } else {
+            row.text = inl || scalarText(x);
+            row.type = inl ? 'array' : typeOf(x);
+          }
+          card.rows.push(row);
+        }
+        if (all.length > items.length) card.rows.push({ key: '', text: `… +${all.length - items.length}`, type: 'meta' });
+        card.open = open;
+        card.hasKids = all.some(([, x]) => isContainer(x) && !inlineArray(x));
+      }
+      return card;
+    };
+    make(this.value, [], '$', null);
+    // Dimensioni
+    for (const c of cards) {
+      let w = this.measure(c.label) + 60;
+      for (const r of c.rows) {
+        const keyW = r.key === '' ? 0 : this.measure(String(r.key) + ' : ');
+        w = Math.max(w, keyW + Math.min(this.measure(r.text), 360) + 44);
+      }
+      c.w = Math.min(Math.max(w, 150), 460);
+      c.h = headH + c.rows.length * rowH + 6;
+    }
+    // Colonne per profondita
+    const colW = [];
+    for (const c of cards) { const d = c.path.length; colW[d] = Math.max(colW[d] || 0, c.w); }
+    const colX = [0];
+    for (let d = 1; d < colW.length; d++) colX[d] = colX[d - 1] + (colW[d - 1] || 0) + 90;
+    const GAP = 18;
+    const place = (c, y0) => {
+      c.x = colX[c.path.length];
+      if (!c.kids.length) { c.y = y0; return y0 + c.h + GAP; }
+      let y = y0;
+      for (const k of c.kids) y = place(k.card, y);
+      const first = c.kids[0].card, last = c.kids[c.kids.length - 1].card;
+      const center = (first.y + last.y + last.h) / 2;
+      c.y = Math.max(y0, center - c.h / 2);
+      // Se la scheda genitore scende sotto i figli, sposta i figli
+      if (c.y > y0 + 0.5 && c.y + c.h > y - GAP) return Math.max(y, c.y + c.h + GAP);
+      return Math.max(y, c.y + c.h + GAP);
+    };
+    const bottom = cards.length ? place(cards[0], 0) : 0;
+    this.cards = cards;
+    this.byId = byId;
+    this.bbox = { w: (colX[colX.length - 1] || 0) + (colW[colW.length - 1] || 0), h: bottom };
+    this.note.textContent = truncated ? t('graphLimit', { n: cards.length, tot: total }) : '';
+    this.draw();
+  }
+
+  draw() {
+    const chain = new Set();
+    if (this.highlight && this.byId.has(this.highlight)) {
+      let c = this.byId.get(this.highlight);
+      while (c) { chain.add(c.id); c = c.parent; }
+    }
+    const rowH = this.rowH, headH = this.headH;
+    const html = [];
+    for (const c of this.cards) {
+      const hl = chain.has(c.id) ? ' hl' : '';
+      const sel = this.highlight === c.id ? ' sel' : '';
+      html.push(`<div class="gcard${hl}${sel}" data-id="${escH(c.id)}" style="left:${c.x}px;top:${c.y}px;width:${c.w}px;font-size:${this.fs}px">`);
+      html.push(`<div class="gh" style="height:${headH}px"><span class="gl">${escH(c.label)}</span>${c.hasKids ? `<span class="gt${c.open ? ' open' : ''}" data-tog="1">${icon('chevron', 12)}</span>` : ''}</div>`);
+      for (const r of c.rows) {
+        const key = r.key === '' ? '' : `<span class="${r.isIdx ? 't-index' : 't-key'}">${escH(r.key)}</span><span class="t-punc"> : </span>`;
+        const link = r.childId ? ` data-child="${escH(r.childId)}"` : '';
+        html.push(`<div class="gr${r.childId ? ' glink' : ''}"${link} style="height:${rowH}px">${key}<span class="gv t-${r.type}" title="${escH(r.text.length > 80 ? r.text : '')}">${escH(r.text)}</span></div>`);
+      }
+      html.push('</div>');
+    }
+    this.cardsEl.innerHTML = html.join('');
+    const W = this.bbox.w + 40, H = this.bbox.h + 40;
+    this.svg.setAttribute('width', W);
+    this.svg.setAttribute('height', H);
+    const paths = [];
+    for (const c of this.cards) {
+      for (const k of c.kids) {
+        const x1 = c.x + c.w, y1 = c.y + headH + k.rowIndex * rowH + rowH / 2;
+        const x2 = k.card.x, y2 = k.card.y + headH / 2;
+        const mx = (x1 + x2) / 2;
+        const d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+        const hl = chain.has(k.card.id) ? ' hl' : '';
+        paths.push(`<g data-to="${escH(k.card.id)}"><path class="ge-hit" d="${d}"/><path class="ge${hl}" d="${d}"/></g>`);
+      }
+    }
+    this.svg.innerHTML = paths.join('');
+    this.applyTransform();
+  }
+
+  onClick(e) {
+    const cardEl = e.target.closest('.gcard');
+    if (!cardEl) return;
+    const id = cardEl.dataset.id;
+    if (e.target.closest('[data-tog]')) {
+      if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
+      this.rebuild();
+      return;
+    }
+    const row = e.target.closest('[data-child]');
+    if (row) {
+      const cid = row.dataset.child;
+      if (!this.byId.has(cid)) { this.collapsed.delete(id); this.rebuild(); }
+      this.selectCard(cid, true);
+      return;
+    }
+    this.selectCard(id, false);
+  }
+
+  selectCard(id, center) {
+    this.highlight = id;
+    const c = this.byId.get(id);
+    if (c) this.ctx.onSelectPath(c.path);
+    this.draw();
+    if (center && c) this.centerOn(c);
+  }
+
+  centerOn(c) {
+    const vw = this.vp.clientWidth, vh = this.vp.clientHeight;
+    const cx = (c.x + c.w / 2) * this.k + this.tx, cy = (c.y + c.h / 2) * this.k + this.ty;
+    if (cx < 40 || cx > vw - 40 || cy < 40 || cy > vh - 40) {
+      this.tx = vw / 2 - (c.x + c.w / 2) * this.k;
+      this.ty = vh / 2 - (c.y + Math.min(c.h, vh / this.k) / 2) * this.k;
+      this.applyTransform();
+    }
+  }
+
+  fit() {
+    if (!this.cards || !this.cards.length) return;
+    // Lascia libero lo spazio dei pulsanti a destra
+    const vw = (this.vp.clientWidth || 800) - 56, vh = this.vp.clientHeight || 600;
+    const k = Math.min(1.1, Math.max(0.05, Math.min((vw - 40) / (this.bbox.w || 1), (vh - 40) / (this.bbox.h || 1))));
+    this.k = k;
+    this.tx = Math.max(20, (vw - this.bbox.w * k) / 2);
+    this.ty = Math.max(20, (vh - this.bbox.h * k) / 2);
+    this.applyTransform();
+  }
+
+  reveal(path) {
+    const id = pathKey(path);
+    // Trova la scheda contenitore piu vicina
+    let p = path.slice();
+    for (let i = 0; i < p.length; i++) this.collapsed.delete(pathKey(p.slice(0, i)));
+    this.rebuild();
+    while (p.length && !this.byId.has(pathKey(p))) p = p.slice(0, -1);
+    this.selectCard(this.byId.has(id) ? id : pathKey(p), true);
+  }
+
+  destroy() {}
+}
+
+export { stringify };
