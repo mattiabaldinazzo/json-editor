@@ -10,24 +10,24 @@ Editor JSON evoluto che funziona interamente nel browser. Nessun server, nessun 
 - **Editor**: evidenziazione della sintassi, validazione in tempo reale, piegatura dei blocchi, ricerca e sostituzione, multi-cursore.
 - **Albero**: scorrimento virtuale anche su file da decine di MB, ricerca su chiavi e valori, espandi o comprimi tutto, modifica con doppio clic, eliminazione con il tasto Canc, navigazione da tastiera.
 - **Tabella**: mostra gli array di oggetti come tabelle. Puoi ordinare le colonne, filtrarle (testo oppure `> 100`, `<= 5`, `= carta`, `!= null`), nasconderle, riordinarle trascinando l'intestazione e modificare le celle. Gli oggetti annidati si possono appiattire in colonne `a.b.c`.
-- **Grafo**: una scheda per ogni oggetto o array, collegate da curve. Pan, zoom con rotellina o pinch, adatta alla vista, schermo intero, espandi o comprimi tutto, evidenziazione del percorso dalla radice.
+- **Grafo**: una scheda per ogni oggetto o array, collegate da curve. All'apertura mostra solo la radice. Apri un singolo figlio con la freccia sulla sua riga, oppure tutti i figli di una scheda con la freccia nell'intestazione. Pan, zoom con rotellina o pinch, adatta alla vista, schermo intero, espandi o comprimi tutto, evidenziazione del percorso dalla radice.
 - **Timeline**: scegli un campo data dal menu a tendina (es. `mese_pagamento`). Tutti i nodi che lo contengono vengono ordinati dal meno recente al più recente e raggruppati per anno, mese o giorno, con i periodi vuoti in evidenza. Riconosce `2024-03`, `03/2024`, `15/03/2024`, `2024-03-15T10:00:00Z`, `202403`, `20240315`, `marzo 2024`, `Q2 2024`, timestamp e nomi dei mesi senza anno.
 
 **Trasformazioni**: formatta, minimizza, espandi JSON annidato nelle stringhe, ordina le chiavi, converti in stringa, rimuovi escape, annulla e ripeti.
 
-**Filtri JSONPath**: la barra sotto le schede mostra il percorso del nodo sotto il cursore (es. `$.pagamenti[1].metodo`). Scrivi una query e premi Ctrl+Invio: il risultato va nell'altro pannello, l'originale resta intatto. Esempi:
-- `$.pagamenti[*].importo`
-- `$.pagamenti[?(@.importo > 100)]`
-- `$..email`
+**Filtri JSONPath e pulsante Applica**
+- Il pulsante Applica invia all'altro pannello il risultato del filtro. Se il filtro è vuoto, copia tutto il documento così com'è. La freccia sul pulsante indica la direzione.
+- Il filtro contiene solo quello che scrivi tu. Il percorso del nodo sotto il cursore o selezionato in una vista (es. `$.pagamenti[1].metodo`) compare nella barra di stato in basso: un clic lo copia nel filtro.
+- Esempi di filtro: `$.pagamenti[*].importo`, `$.pagamenti[?(@.importo > 100)]`, `$..email`.
 
 **Confronto**: diff dei due pannelli con evidenziazione delle modifiche dentro stringhe e numeri. Entrambi i lati restano modificabili. L'elenco delle differenze strutturali abbina gli elementi degli array per chiave (`id`, `codice`, `nome`...) o per posizione. Un clic porta alla riga.
 
 **Import ed export**
 - Apri o trascina: JSON, JSONC, JSON5, JSONL/NDJSON, CSV/TSV, Excel (.xlsx), XML, YAML, Markdown (tabelle), SQL (INSERT).
-- Esporta: JSON, JSON minimizzato, JSONL, CSV, Excel, Markdown, SQL INSERT, XML, YAML. Puoi esportare il documento intero o solo il percorso nella barra filtro.
+- Esporta: JSON, JSON minimizzato, JSONL, CSV, Excel, Markdown, SQL INSERT, XML, YAML. Puoi esportare il documento intero, il risultato del filtro o il nodo selezionato.
 
 **Altro**
-- Due pannelli affiancati, scambio dei contenuti e modalità collegata (il destro segue il sinistro formattato).
+- Due pannelli affiancati con divisore trascinabile (doppio clic per tornare a 50/50, frecce da tastiera), scambio dei contenuti e modalità collegata (il destro segue il sinistro formattato).
 - Numeri grandi senza perdita di precisione: `90071992547409931234` resta tale in tutte le viste e operazioni.
 - JSONC opzionale: commenti e virgole finali.
 - Link di condivisione con i dati compressi nel frammento `#` dell'indirizzo.

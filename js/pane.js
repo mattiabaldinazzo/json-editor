@@ -55,7 +55,7 @@ export class Pane {
           <div class="view-host" hidden></div>
           <div class="drop-hint">${t('dropHere')}</div>
         </div>
-        <footer class="pane-status"><span class="st-main"></span><span class="st-side"></span></footer>
+        <footer class="pane-status"><span class="st-main"></span><button class="st-path" hidden title="${t('pathUse')}"></button><span class="st-side"></span></footer>
       </section>`;
     this.el = host.querySelector('.pane');
     this.editorHost = this.el.querySelector('.editor-host');
@@ -63,6 +63,8 @@ export class Pane {
     this.pathIn = this.el.querySelector('.path-in');
     this.stMain = this.el.querySelector('.st-main');
     this.stSide = this.el.querySelector('.st-side');
+    this.stPath = this.el.querySelector('.st-path');
+    this.goBtn = this.el.querySelector('.path-go');
     this.createEditor();
     this.bind();
     this.setView('editor');
@@ -111,7 +113,13 @@ export class Pane {
     this.el.addEventListener('pointerdown', () => this.app.setActive(this), true);
     this.el.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => this.setView(b.dataset.view); });
     this.el.querySelectorAll('[data-tool]').forEach(b => { b.onclick = () => this.app.runTool(this, b.dataset.tool); });
-    this.el.querySelector('.path-go').onclick = () => this.applyFilter();
+    this.goBtn.onclick = () => this.applyFilter();
+    // Il percorso del nodo selezionato diventa filtro solo su richiesta.
+    this.stPath.onclick = () => {
+      if (!this.selectedPath) return;
+      this.pathIn.value = pathToString(this.selectedPath);
+      this.pathIn.focus();
+    };
     this.pathIn.addEventListener('keydown', e => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.applyFilter(); }
       else if (e.key === 'Enter') { e.preventDefault(); this.revealPathFromInput(); }
@@ -218,7 +226,8 @@ export class Pane {
     }
     for (const [k, v] of Object.entries(this.views)) v.el.hidden = k !== id;
     this.renderView();
-    if (this.selectedPath && this.views[id].reveal) this.views[id].reveal(this.selectedPath);
+    // Il grafo parte sempre compresso: non apre da solo il percorso selezionato.
+    if (this.selectedPath && this.views[id].reveal && id !== 'graph') this.views[id].reveal(this.selectedPath);
     if (this.selectedPath && this.views[id].focusPath) this.views[id].focusPath(this.selectedPath);
   }
 
@@ -253,7 +262,24 @@ export class Pane {
 
   selectPath(p) {
     this.selectedPath = p;
-    if (document.activeElement !== this.pathIn) this.pathIn.value = pathToString(p);
+    this.showPath();
+  }
+
+  // Mostra il percorso selezionato nella barra di stato, separato dal filtro.
+  showPath() {
+    const p = this.selectedPath;
+    this.stPath.hidden = !p;
+    if (p) this.stPath.textContent = pathToString(p);
+  }
+
+  // Etichetta del pulsante: indica dove finisce il risultato.
+  updateApplyButton() {
+    const target = this.app.filterTarget(this);
+    let label;
+    if (target === this) label = `${icon('play', 12)} ${t('apply')}`;
+    else label = this.id === 'left' ? `${t('apply')} \u2192` : `\u2190 ${t('apply')}`;
+    this.goBtn.innerHTML = label;
+    this.goBtn.title = target === this ? t('filterHint') : t('applyHint', { side: t(target.id) });
   }
 
   trackCursor() {
@@ -263,7 +289,7 @@ export class Pane {
     const off = this.model.getOffsetAt(this.editor.getPosition());
     const p = pathAtOffset(ast, off);
     this.selectedPath = p;
-    if (document.activeElement !== this.pathIn) this.pathIn.value = pathToString(p);
+    this.showPath();
   }
 
   revealInEditor(path, focus = true) {
@@ -293,14 +319,21 @@ export class Pane {
 
   applyFilter() {
     const expr = this.pathIn.value.trim();
-    if (!expr) return;
+    const target = this.app.filterTarget(this);
     const st = this.state();
+    // Nessun filtro: passa tutto il documento all'altro pannello.
+    if (!expr) {
+      if (target === this) { this.app.toast(t('applyNoTarget'), 'warn'); return; }
+      if (st.empty) { this.app.toast(t('emptyForView'), 'warn'); return; }
+      target.setText(this.getText());
+      this.app.toast(t('sentAll', { side: t(target.id) }));
+      return;
+    }
     if (!st.ok) { this.app.toast(t('invalidForView'), 'err'); return; }
     let res;
     try { res = runQuery(st.value, expr); }
     catch (e) { this.app.toast(t('filterError') + ': ' + e.message, 'err'); return; }
     if (!res.count) { this.app.toast(t('filterNoMatch'), 'warn'); return; }
-    const target = this.app.filterTarget(this);
     target.setValue(res.value);
     if (target !== this) this.app.toast(t('filterResultOther', { side: t(target.id) }));
     else this.app.toast(t('filterResultHere'));

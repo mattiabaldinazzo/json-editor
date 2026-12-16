@@ -3,13 +3,13 @@ import { t, setLang, getLang, detectLang } from './i18n.js';
 import { icon } from './icons.js';
 import { Pane } from './pane.js';
 import { DiffView } from './diff.js';
-import { tryParse, stringify, getAt } from './jsonparse.js';
+import { tryParse, stringify, getAt, pathToString } from './jsonparse.js';
 import { formatText, minifyText, deepParseText, sortKeysText, stringifyText, unescapeText, indentUnit } from './ops.js';
 import { IMPORT_ACCEPT, EXPORT_FORMATS, exportValue } from './convert.js';
-import { parseSimplePath } from './path.js';
+import { runQuery } from './path.js';
 import { SAMPLE } from './sample.js';
 
-const DEFAULTS = { lang: 'auto', theme: 'auto', fontSize: 14, indent: '2', jsonc: false, deepOnFormat: false, wrap: false, minimap: false, dual: true, sync: false };
+const DEFAULTS = { lang: 'auto', theme: 'auto', fontSize: 14, indent: '2', jsonc: false, deepOnFormat: false, wrap: false, minimap: false, dual: true, sync: false, split: 50 };
 const KEY = 'json-editor.settings';
 
 function loadSettings() {
@@ -97,6 +97,7 @@ class App {
     this.right = new Pane(this, 'right', document.getElementById('pane-right'));
     this.active = null;
     this.setActive(this.left);
+    this.bindSplitter();
     this.applyLayout();
     this.diff = new DiffView(document.getElementById('diff'), this);
     const fromHash = await this.loadFromHash();
@@ -160,8 +161,49 @@ class App {
     document.querySelector('[data-app=sync]').hidden = !dual;
     document.querySelector('[data-app=sync]').classList.toggle('on', this.settings.sync);
     document.querySelector('[data-app=compare]').classList.toggle('on', this.comparing);
+    document.getElementById('panes').style.setProperty('--split', this.settings.split);
     if (!dual && this.active === this.right) this.setActive(this.left);
+    this.left?.updateApplyButton();
+    this.right?.updateApplyButton();
     requestAnimationFrame(() => { this.left?.layout(); this.right?.layout(); });
+  }
+
+  // Divisore tra i pannelli: trascinamento, frecce da tastiera, doppio clic per 50/50.
+  bindSplitter() {
+    const sp = document.getElementById('splitter');
+    const panes = document.getElementById('panes');
+    sp.title = t('splitter');
+    const set = v => {
+      this.settings.split = Math.round(Math.min(85, Math.max(15, v)) * 10) / 10;
+      panes.style.setProperty('--split', this.settings.split);
+    };
+    sp.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      sp.setPointerCapture(e.pointerId);
+      sp.classList.add('dragging');
+      document.body.classList.add('resizing');
+      const r = panes.getBoundingClientRect();
+      const move = ev => set(((ev.clientX - r.left) / r.width) * 100);
+      const up = () => {
+        sp.removeEventListener('pointermove', move);
+        sp.removeEventListener('pointerup', up);
+        sp.removeEventListener('pointercancel', up);
+        sp.classList.remove('dragging');
+        document.body.classList.remove('resizing');
+        this.saveSettings();
+      };
+      sp.addEventListener('pointermove', move);
+      sp.addEventListener('pointerup', up);
+      sp.addEventListener('pointercancel', up);
+    });
+    sp.addEventListener('dblclick', () => { set(50); this.saveSettings(); });
+    sp.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      set(this.settings.split + (e.key === 'ArrowLeft' ? -2 : 2));
+      this.saveSettings();
+    });
   }
 
   setActive(p) {
@@ -326,12 +368,14 @@ class App {
   showExport(pane) {
     const st = pane.state();
     if (!st.ok) { this.toast(t('invalidForView'), 'err'); return; }
-    const segs = parseSimplePath(pane.pathIn.value || '');
-    const hasPath = segs && segs.length && getAt(st.value, segs) !== undefined;
+    const expr = pane.pathIn.value.trim();
+    let filtered;
+    if (expr) { try { const r = runQuery(st.value, expr); if (r.count) filtered = r.value; } catch { /* filtro non valido */ } }
+    const sel = pane.selectedPath && pane.selectedPath.length ? pane.selectedPath : null;
     const { root, close } = this.modal(t('exportTitle'), `
       <div class="form">
         <label>${t('exportFormat')}</label><select name="fmt">${EXPORT_FORMATS.map(f => `<option value="${f.id}">${f.label === 'exportMinified' ? t('exportMinified') : f.label}</option>`).join('')}</select>
-        <label>${t('exportSource')}</label><select name="src"><option value="all">${t('exportAll')}</option>${hasPath ? `<option value="path">${escH(pane.pathIn.value)}</option>` : ''}</select>
+        <label>${t('exportSource')}</label><select name="src"><option value="all">${t('exportAll')}</option>${filtered !== undefined ? `<option value="filter">${t('exportFilter')}: ${escH(expr)}</option>` : ''}${sel ? `<option value="sel">${t('exportSelected')}: ${escH(pathToString(sel))}</option>` : ''}</select>
         <label data-for="csv">${t('exportDelimiter')}</label><select name="delim" data-for="csv"><option value=",">,</option><option value=";">;</option><option value="&#9;">Tab</option></select>
         <label data-for="sql">${t('exportTable')}</label><input name="table" value="dati" data-for="sql">
         <label data-for="xml">${t('exportRoot')}</label><input name="root" value="root" data-for="xml">
@@ -342,7 +386,8 @@ class App {
     const pre = root.querySelector('.export-preview');
     const build = () => {
       const fmt = q('fmt').value;
-      const value = q('src').value === 'path' ? getAt(st.value, segs) : st.value;
+      const src = q('src').value;
+      const value = src === 'filter' ? filtered : src === 'sel' ? getAt(st.value, sel) : st.value;
       return { fmt, out: exportValue(value, fmt, { indent: indentUnit(this.settings), delimiter: q('delim').value, table: q('table').value, root: q('root').value }) };
     };
     const refresh = () => {

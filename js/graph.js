@@ -5,7 +5,6 @@ import { t } from './i18n.js';
 
 const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MAX_CARDS = 3000;
-const INITIAL_BUDGET = 250;
 const MAX_ROWS = 150;
 
 function inlineArray(v) {
@@ -18,7 +17,9 @@ export class GraphView {
   constructor(el, ctx) {
     this.el = el;
     this.ctx = ctx;
+    // collapsed: schede con tutti i figli nascosti. pinned: singoli figli aperti a mano.
     this.collapsed = new Set();
+    this.pinned = new Set();
     this.initialized = false;
     this.tx = 40; this.ty = 40; this.k = 1;
     this.highlight = null;
@@ -46,7 +47,7 @@ export class GraphView {
       fit: () => this.fit(),
       in: () => this.zoomAt(1.25),
       out: () => this.zoomAt(0.8),
-      expand: () => { this.collapsed.clear(); this.rebuild(); this.fit(); },
+      expand: () => { this.collapsed.clear(); this.pinned.clear(); this.rebuild(); this.fit(); },
       collapse: () => { this.collapseAll(); this.rebuild(); this.fit(); },
     };
     el.querySelectorAll('.graph-tools [data-a]').forEach(b => { b.onclick = () => act[b.dataset.a](); });
@@ -101,7 +102,8 @@ export class GraphView {
     if (!state.ok) { this.value = undefined; this.cardsEl.innerHTML = `<div class="view-msg">${escH(state.empty ? t('emptyForView') : t('invalidForView'))}</div>`; this.svg.innerHTML = ''; this.note.textContent = ''; this.stage.style.transform = 'none'; return; }
     const first = !this.initialized || this.value === undefined;
     this.value = state.value;
-    if (!this.initialized) { this.initCollapse(); this.initialized = true; }
+    // All'apertura si vede solo la radice: i figli si aprono con un clic.
+    if (!this.initialized) { this.collapseAll(); this.initialized = true; }
     this.rebuild();
     if (first) requestAnimationFrame(() => this.fit());
   }
@@ -112,22 +114,9 @@ export class GraphView {
     return [];
   }
 
-  initCollapse() {
-    this.collapsed = new Set();
-    if (!isContainer(this.value)) return;
-    let count = 1;
-    const queue = [[[], this.value]];
-    while (queue.length) {
-      const [p, v] = queue.shift();
-      const kids = this.childrenOf(v).slice(0, MAX_ROWS).filter(([, x]) => isContainer(x) && !inlineArray(x));
-      if (count + kids.length > INITIAL_BUDGET) { this.collapsed.add(pathKey(p)); continue; }
-      count += kids.length;
-      for (const [k, x] of kids) queue.push([[...p, k], x]);
-    }
-  }
-
   collapseAll() {
     this.collapsed = new Set();
+    this.pinned = new Set();
     const walk = (v, p) => {
       if (!isContainer(v)) return;
       this.collapsed.add(pathKey(p));
@@ -174,7 +163,8 @@ export class GraphView {
             row.text = isArr(x) ? `[${n}]` : `{${n}}`;
             row.type = 'meta';
             row.childId = pathKey([...p, k]);
-            if (open) {
+            row.shown = open || this.pinned.has(row.childId);
+            if (row.shown) {
               const ch = make(x, [...p, k], typeof k === 'number' ? `${label}[${k}]` : String(k), card);
               if (ch) card.kids.push({ card: ch, rowIndex: card.rows.length });
             }
@@ -196,7 +186,7 @@ export class GraphView {
       let w = this.measure(c.label) + 60;
       for (const r of c.rows) {
         const keyW = r.key === '' ? 0 : this.measure(String(r.key) + ' : ');
-        w = Math.max(w, keyW + Math.min(this.measure(r.text), 360) + 44);
+        w = Math.max(w, keyW + Math.min(this.measure(r.text), 360) + (r.childId ? 64 : 44));
       }
       c.w = Math.min(Math.max(w, 150), 460);
       c.h = headH + c.rows.length * rowH + 6;
@@ -243,7 +233,8 @@ export class GraphView {
       for (const r of c.rows) {
         const key = r.key === '' ? '' : `<span class="${r.isIdx ? 't-index' : 't-key'}">${escH(r.key)}</span><span class="t-punc"> : </span>`;
         const link = r.childId ? ` data-child="${escH(r.childId)}"` : '';
-        html.push(`<div class="gr${r.childId ? ' glink' : ''}"${link} style="height:${rowH}px">${key}<span class="gv t-${r.type}" title="${escH(r.text.length > 80 ? r.text : '')}">${escH(r.text)}</span></div>`);
+        const tog = r.childId ? `<span class="gt rt${r.shown ? ' open' : ''}" data-rowtog="1">${icon('chevron', 11)}</span>` : '';
+        html.push(`<div class="gr${r.childId ? ' glink' : ''}"${link} style="height:${rowH}px">${key}<span class="gv t-${r.type}" title="${escH(r.text.length > 80 ? r.text : '')}">${escH(r.text)}</span>${tog}</div>`);
       }
       html.push('</div>');
     }
@@ -271,14 +262,33 @@ export class GraphView {
     if (!cardEl) return;
     const id = cardEl.dataset.id;
     if (e.target.closest('[data-tog]')) {
-      if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
+      // Intestazione: apre o chiude tutti i figli della scheda
+      if (this.collapsed.has(id)) this.collapsed.delete(id);
+      else {
+        this.collapsed.add(id);
+        const c = this.byId.get(id);
+        if (c) for (const r of c.rows) if (r.childId) this.pinned.delete(r.childId);
+      }
       this.rebuild();
       return;
     }
     const row = e.target.closest('[data-child]');
     if (row) {
       const cid = row.dataset.child;
-      if (!this.byId.has(cid)) { this.collapsed.delete(id); this.rebuild(); }
+      const shown = this.byId.has(cid);
+      if (e.target.closest('[data-rowtog]') && shown) {
+        // Chiude solo questo figlio
+        this.pinned.delete(cid);
+        if (!this.collapsed.has(id)) {
+          this.collapsed.add(id);
+          const c = this.byId.get(id);
+          if (c) for (const r of c.rows) if (r.childId && r.childId !== cid && this.byId.has(r.childId)) this.pinned.add(r.childId);
+        }
+        if (this.highlight === cid) this.highlight = id;
+        this.rebuild();
+        return;
+      }
+      if (!shown) { this.pinned.add(cid); this.rebuild(); }
       this.selectCard(cid, true);
       return;
     }
@@ -309,7 +319,8 @@ export class GraphView {
     const vw = (this.vp.clientWidth || 800) - 56, vh = this.vp.clientHeight || 600;
     const k = Math.min(1.1, Math.max(0.05, Math.min((vw - 40) / (this.bbox.w || 1), (vh - 40) / (this.bbox.h || 1))));
     this.k = k;
-    this.tx = Math.max(20, (vw - this.bbox.w * k) / 2);
+    // Allineato a sinistra: il grafo cresce verso destra quando apri i nodi
+    this.tx = 30;
     this.ty = Math.max(20, (vh - this.bbox.h * k) / 2);
     this.applyTransform();
   }
@@ -318,7 +329,7 @@ export class GraphView {
     const id = pathKey(path);
     // Trova la scheda contenitore piu vicina
     let p = path.slice();
-    for (let i = 0; i < p.length; i++) this.collapsed.delete(pathKey(p.slice(0, i)));
+    for (let i = 1; i <= p.length; i++) this.pinned.add(pathKey(p.slice(0, i)));
     this.rebuild();
     while (p.length && !this.byId.has(pathKey(p))) p = p.slice(0, -1);
     this.selectCard(this.byId.has(id) ? id : pathKey(p), true);
