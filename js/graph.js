@@ -1,5 +1,5 @@
 // Vista a grafo: una scheda per ogni oggetto o array, collegate da curve. Pan, zoom, adatta, schermo intero.
-import { isArr, isObj, isContainer, scalarText, typeOf, pathKey, stringify } from './jsonparse.js';
+import { isArr, isObj, isContainer, scalarText, typeOf, pathKey, stringify, setAt, renameKeyAt, parse } from './jsonparse.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 
@@ -25,7 +25,7 @@ export class GraphView {
     this.highlight = null;
     el.innerHTML = `
       <div class="graph-wrap">
-        <div class="graph-viewport"><div class="graph-stage"><svg class="graph-edges"></svg><div class="graph-cards"></div></div></div>
+        <div class="graph-viewport" tabindex="-1"><div class="graph-stage"><svg class="graph-edges"></svg><div class="graph-cards"></div></div></div>
         <div class="graph-tools">
           <button class="ib" data-a="full" title="${t('fullscreen')}">${icon('fullscreen')}</button>
           <button class="ib" data-a="fit" title="${t('fit')}">${icon('fit')}</button>
@@ -45,14 +45,16 @@ export class GraphView {
     const act = {
       full: () => { if (document.fullscreenElement) document.exitFullscreen(); else this.wrap.requestFullscreen?.(); },
       fit: () => this.fit(),
-      in: () => this.zoomAt(1.25),
-      out: () => this.zoomAt(0.8),
+      in: () => this.smoothZoom(1.3),
+      out: () => this.smoothZoom(1 / 1.3),
       expand: () => { this.collapsed.clear(); this.pinned.clear(); this.rebuild(); this.fit(); },
       collapse: () => { this.collapseAll(); this.rebuild(); this.fit(); },
     };
     el.querySelectorAll('.graph-tools [data-a]').forEach(b => { b.onclick = () => act[b.dataset.a](); });
     this.bindPanZoom();
     this.cardsEl.addEventListener('click', e => this.onClick(e));
+    this.cardsEl.addEventListener('dblclick', e => this.onDbl(e));
+    this.vp.addEventListener('keydown', e => this.onKey(e));
     this.svg.addEventListener('click', e => {
       if (this.suppressClick) return;
       const p = e.target.closest('[data-to]');
@@ -65,7 +67,7 @@ export class GraphView {
     // Il trascinamento parte ovunque, anche sopra le schede. Sotto i 4 px resta un clic.
     let drag = null;
     this.vp.addEventListener('pointerdown', e => {
-      if (e.button !== 0 || e.target.closest('.graph-tools')) return;
+      if (e.button !== 0 || e.target.closest('.graph-tools') || e.target.closest('input')) return;
       drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, id: e.pointerId, moved: false };
     });
     this.vp.addEventListener('pointermove', e => {
@@ -93,13 +95,43 @@ export class GraphView {
     };
     this.vp.addEventListener('pointerup', end);
     this.vp.addEventListener('pointercancel', end);
+    // Zoom con rotellina o trackpad: proporzionale al movimento e animato, centrato sul puntatore.
     this.vp.addEventListener('wheel', e => {
       e.preventDefault();
       const r = this.vp.getBoundingClientRect();
-      const speed = e.ctrlKey ? 0.012 : 0.0025;
-      const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : speed));
-      this.zoomAt(f, e.clientX - r.left, e.clientY - r.top);
+      const cx = e.clientX - r.left, cy = e.clientY - r.top;
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 33;
+      else if (e.deltaMode === 2) dy *= r.height;
+      if (e.ctrlKey) {
+        // Pinch del trackpad: eventi gia continui, si applicano subito
+        this.stopZoomAnim();
+        this.zoomAt(Math.exp(-dy * 0.01), cx, cy);
+      } else this.smoothZoom(Math.exp(-dy * 0.0018), cx, cy);
     }, { passive: false });
+  }
+
+  smoothZoom(f, cx, cy) {
+    if (cx === undefined) { cx = this.vp.clientWidth / 2; cy = this.vp.clientHeight / 2; }
+    const base = this.zoomAnim ? this.zoomAnim.target : this.k;
+    const target = Math.min(3, Math.max(0.05, base * f));
+    this.zoomAnim = { target, cx, cy };
+    if (this.zoomRaf) return;
+    const step = () => {
+      const z = this.zoomAnim;
+      if (!z) { this.zoomRaf = null; return; }
+      const diff = z.target - this.k;
+      if (Math.abs(diff) < this.k * 0.002) { this.zoomAt(z.target / this.k, z.cx, z.cy); this.zoomAnim = null; this.zoomRaf = null; return; }
+      this.zoomAt((this.k + diff * 0.3) / this.k, z.cx, z.cy);
+      this.zoomRaf = requestAnimationFrame(step);
+    };
+    this.zoomRaf = requestAnimationFrame(step);
+  }
+
+  stopZoomAnim() {
+    if (this.zoomRaf) cancelAnimationFrame(this.zoomRaf);
+    this.zoomRaf = null;
+    this.zoomAnim = null;
   }
 
   zoomAt(f, cx, cy) {
@@ -151,6 +183,7 @@ export class GraphView {
 
   rebuild() {
     if (this.value === undefined) return;
+    if (this.editing) { this.pendingRebuild = true; return; }
     this.fs = Math.max(11, this.ctx.settings.fontSize - 1);
     const rowH = Math.round(this.fs * 1.75), headH = Math.round(this.fs * 2.2);
     this.rowH = rowH; this.headH = headH;
@@ -166,14 +199,14 @@ export class GraphView {
       cards.push(card);
       byId.set(id, card);
       if (!isContainer(v)) {
-        card.rows.push({ key: '', text: scalarText(v), type: typeOf(v) });
+        card.rows.push({ key: '', text: scalarText(v), type: typeOf(v), path: p, v, editable: true });
       } else {
         const all = this.childrenOf(v);
         const items = all.slice(0, MAX_ROWS);
         const open = !this.collapsed.has(id);
         for (const [k, x] of items) {
-          const row = { key: k, isIdx: typeof k === 'number' };
           const inl = inlineArray(x);
+          const row = { key: k, isIdx: typeof k === 'number', path: [...p, k], v: x, editable: !isContainer(x) || !!inl, renamable: typeof k === 'string' };
           if (isContainer(x) && !inl) {
             const n = isArr(x) ? x.length : Object.keys(x).length;
             row.text = isArr(x) ? `[${n}]` : `{${n}}`;
@@ -246,12 +279,14 @@ export class GraphView {
       const sel = this.highlight === c.id ? ' sel' : '';
       html.push(`<div class="gcard${hl}${sel}" data-id="${escH(c.id)}" style="left:${c.x}px;top:${c.y}px;width:${c.w}px;font-size:${this.fs}px">`);
       html.push(`<div class="gh" style="height:${headH}px"><span class="gl">${escH(c.label)}</span>${c.hasKids ? `<span class="gt${c.open ? ' open' : ''}" data-tog="1">${icon('chevron', 12)}</span>` : ''}</div>`);
-      for (const r of c.rows) {
-        const key = r.key === '' ? '' : `<span class="${r.isIdx ? 't-index' : 't-key'}">${escH(r.key)}</span><span class="t-punc"> : </span>`;
+      c.rows.forEach((r, ri) => {
+        const key = r.key === '' ? '' : `<span class="${r.isIdx ? 't-index' : 't-key'}" data-key="1">${escH(r.key)}</span><span class="t-punc"> : </span>`;
         const link = r.childId ? ` data-child="${escH(r.childId)}"` : '';
         const tog = r.childId ? `<span class="gt rt${r.shown ? ' open' : ''}" data-rowtog="1">${icon('chevron', 11)}</span>` : '';
-        html.push(`<div class="gr${r.childId ? ' glink' : ''}"${link} style="height:${rowH}px">${key}<span class="gv t-${r.type}" title="${escH(r.text.length > 80 ? r.text : '')}">${escH(r.text)}</span>${tog}</div>`);
-      }
+        const rsel = this.selRow && this.selRow.id === c.id && this.selRow.r === ri ? ' rsel' : '';
+        const tip = r.editable ? t('graphRowHint') : '';
+        html.push(`<div class="gr${r.childId ? ' glink' : ''}${r.editable ? ' ged' : ''}${rsel}"${link} data-r="${ri}" style="height:${rowH}px" title="${escH(tip)}">${key}<span class="gv t-${r.type}" title="${escH(r.text.length > 80 ? r.text : '')}">${escH(r.text)}</span>${tog}</div>`);
+      });
       html.push('</div>');
     }
     this.cardsEl.innerHTML = html.join('');
@@ -309,14 +344,116 @@ export class GraphView {
       this.selectCard(cid, true);
       return;
     }
+    const rowEl = e.target.closest('.gr[data-r]');
+    if (rowEl) { this.selectRow(id, +rowEl.dataset.r); return; }
     this.selectCard(id, false);
+  }
+
+  // Seleziona una riga: Ctrl+C copia il valore, doppio clic o Invio lo modifica.
+  selectRow(id, ri) {
+    const c = this.byId.get(id);
+    const row = c && c.rows[ri];
+    if (!row || !row.path) return;
+    this.selRow = { id, r: ri };
+    this.highlight = id;
+    this.ctx.onSelectPath(row.path);
+    this.cardsEl.querySelectorAll('.gr.rsel').forEach(el => el.classList.remove('rsel'));
+    this.rowEl(id, ri)?.classList.add('rsel');
+    this.updateHighlight();
+    this.vp.focus({ preventScroll: true });
+  }
+
+  rowEl(id, ri) {
+    const card = [...this.cardsEl.querySelectorAll('.gcard')].find(el => el.dataset.id === id);
+    return card ? card.querySelector(`.gr[data-r="${ri}"]`) : null;
+  }
+
+  // Aggiorna evidenziazione di schede e archi senza ridisegnare (non interrompe il doppio clic)
+  updateHighlight() {
+    const chain = new Set();
+    let c = this.byId.get(this.highlight);
+    while (c) { chain.add(c.id); c = c.parent; }
+    this.cardsEl.querySelectorAll('.gcard').forEach(el => {
+      el.classList.toggle('hl', chain.has(el.dataset.id));
+      el.classList.toggle('sel', el.dataset.id === this.highlight);
+    });
+    this.svg.querySelectorAll('g[data-to]').forEach(g => g.querySelector('.ge')?.classList.toggle('hl', chain.has(g.dataset.to)));
+  }
+
+  valueText(v) {
+    if (typeof v === 'string') return v;
+    return isContainer(v) ? stringify(v, 0) : scalarText(v);
+  }
+
+  onKey(e) {
+    if (e.target.tagName === 'INPUT' || !this.selRow) return;
+    const c = this.byId.get(this.selRow.id);
+    const row = c && c.rows[this.selRow.r];
+    if (!row) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !String(window.getSelection() || '')) {
+      e.preventDefault();
+      this.ctx.copy(this.valueText(row.v));
+    } else if ((e.key === 'Enter' || e.key === 'F2') && row.editable) {
+      e.preventDefault();
+      const el = this.rowEl(this.selRow.id, this.selRow.r);
+      if (el) this.editRow(row, el.querySelector('.gv'), false);
+    }
+  }
+
+  onDbl(e) {
+    if (this.editing) return;
+    const cardEl = e.target.closest('.gcard');
+    const rowEl = e.target.closest('.gr[data-r]');
+    if (!cardEl || !rowEl) return;
+    const c = this.byId.get(cardEl.dataset.id);
+    const row = c && c.rows[+rowEl.dataset.r];
+    if (!row || !row.path) return;
+    this.selectRow(c.id, +rowEl.dataset.r);
+    if (e.target.closest('[data-key]') && row.renamable) this.editRow(row, rowEl.querySelector('[data-key]'), true);
+    else if (row.editable) this.editRow(row, rowEl.querySelector('.gv'), false);
+  }
+
+  // Modifica in linea di un valore (o del nome della chiave)
+  editRow(row, anchor, isKey) {
+    if (!anchor) return;
+    const initial = isKey ? row.key : this.valueText(row.v);
+    const inp = document.createElement('input');
+    inp.className = 'inline-edit gedit';
+    inp.value = initial;
+    inp.title = t('editHint');
+    anchor.replaceWith(inp);
+    inp.focus();
+    inp.select();
+    this.editing = true;
+    let done = false;
+    const finish = commit => {
+      if (done) return;
+      done = true;
+      this.editing = false;
+      const changed = commit && inp.value !== initial;
+      if (changed && isKey) {
+        if (inp.value) this.ctx.onEdit(renameKeyAt(this.value, row.path, inp.value));
+      } else if (changed) {
+        let nv;
+        if (typeof row.v === 'string') nv = inp.value;
+        else { try { nv = parse(inp.value.trim()); } catch { nv = inp.value; } }
+        this.ctx.onEdit(setAt(this.value, row.path, nv));
+      }
+      if (!changed || this.pendingRebuild) { this.pendingRebuild = false; this.rebuild(); }
+      this.vp.focus({ preventScroll: true });
+    };
+    inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); else if (ev.key === 'Escape') finish(false); };
+    inp.onblur = () => finish(true);
+    inp.onpointerdown = ev => ev.stopPropagation();
   }
 
   selectCard(id, center) {
     this.highlight = id;
     const c = this.byId.get(id);
     if (c) this.ctx.onSelectPath(c.path);
-    this.draw();
+    this.selRow = null;
+    this.cardsEl.querySelectorAll('.gr.rsel').forEach(el => el.classList.remove('rsel'));
+    this.updateHighlight();
     if (center && c) this.centerOn(c);
   }
 
@@ -332,6 +469,7 @@ export class GraphView {
 
   fit() {
     if (!this.cards || !this.cards.length) return;
+    this.stopZoomAnim();
     // Lascia libero lo spazio dei pulsanti a destra
     const vw = (this.vp.clientWidth || 800) - 56, vh = this.vp.clientHeight || 600;
     const k = Math.min(1.1, Math.max(0.05, Math.min((vw - 40) / (this.bbox.w || 1), (vh - 40) / (this.bbox.h || 1))));

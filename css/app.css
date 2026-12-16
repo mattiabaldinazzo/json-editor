@@ -290,6 +290,9 @@ select:focus, input:focus { outline: 2px solid var(--accent-soft); border-color:
 .gr { display: flex; align-items: center; padding: 0 10px; white-space: nowrap; overflow: hidden; }
 .gr .gv { margin-left: auto; padding-left: 10px; overflow: hidden; text-overflow: ellipsis; }
 .gr.glink { cursor: pointer; }
+.gr.rsel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.gr .gedit { flex: 1; min-width: 60px; margin-left: 8px; height: calc(100% - 4px); font-size: inherit; user-select: text; }
+.graph-viewport:focus { outline: none; }
 .gr.glink:hover { background: var(--accent-soft); }
 .graph-tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
 .graph-note { position: absolute; left: 12px; bottom: 10px; font-size: 12.5px; color: var(--warn); background: var(--surface); padding: 2px 8px; border-radius: 6px; }
@@ -313,7 +316,7 @@ select:focus, input:focus { outline: 2px solid var(--accent-soft); border-color:
 .tl-ch { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .tl-date { font-weight: 700; }
 .tl-path { color: var(--muted); font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.tl-kv { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.55; }
+.tl-kv { line-height: 1.5; white-space: normal; overflow-wrap: anywhere; padding: 1px 0; }
 .tl-sep { margin: 18px 0 10px 38px; font-weight: 650; color: var(--muted); }
 .tl-sep.warn { color: var(--warn); }
 .tl-more { margin-left: 38px; }

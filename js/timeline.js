@@ -50,13 +50,6 @@ function collect(root, field) {
   return out;
 }
 
-// Nome breve di un livello: l'ultimo segmento del modello, senza [*]
-function levelName(pattern) {
-  if (pattern === '$') return t('tlRoot');
-  const m = /(?:\.([^.[\]]+)|\['([^']+)'\])(?:\[\*\])*$/.exec(pattern);
-  return m ? (m[1] || m[2]) : pattern;
-}
-
 export class TimelineView {
   constructor(el, ctx) {
     this.el = el;
@@ -300,7 +293,7 @@ export class TimelineView {
     const line = (label, v, title) => {
       const txt = isContainer(v) ? (isArr(v) ? `[${v.length}]` : `{${Object.keys(v).length}}`) : scalarText(v);
       const ty = isContainer(v) ? 'meta' : typeOf(v);
-      return `<div class="tl-kv"${title ? ` title="${escH(title)}"` : ''}>${label}<span class="t-punc">: </span><span class="t-${ty}">${escH(txt.length > 80 ? txt.slice(0, 79) + '\u2026' : txt)}</span></div>`;
+      return `<div class="tl-kv"${title ? ` title="${escH(title)}"` : ''}>${label}<span class="t-punc">: </span><span class="t-${ty}">${escH(txt.length > 400 ? txt.slice(0, 399) + '\u2026' : txt)}</span></div>`;
     };
     let hidden = 0;
     const rows = [];
@@ -313,7 +306,7 @@ export class TimelineView {
         const a = it.anc[k.level - 1];
         if (!a || !vis.has(k.id) || k.key === a.via || !Object.prototype.hasOwnProperty.call(a.obj, k.key) || isContainer(a.obj[k.key])) continue;
         const title = lvUp(k.level) + ': ' + a.pattern + ' \u203a ' + k.key;
-        rows.push(line(`<span class="tl-lv">\u2191${k.level}</span><span class="tl-up">${escH(levelName(a.pattern))} \u203a </span><span class="t-key">${escH(k.key)}</span>`, a.obj[k.key], title));
+        rows.push(line(`<span class="tl-lv">\u2191${k.level}</span><span class="t-key">${escH(k.key)}</span>`, a.obj[k.key], title));
       }
     }
     const more = hidden ? `<div class="tl-kv t-meta">${(hidden === 1 ? t('tlHidden1') : t('tlHidden', { n: hidden }))}</div>` : '';
