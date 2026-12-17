@@ -23,7 +23,7 @@ function steps() {
     { target: '[data-pane=right] [data-view=table]', title: t('viewTable'), text: t('tourClickTable'), click: true },
     { target: '[data-pane=right] .pane-body', title: t('viewTable'), text: t('tourTable') },
     { target: '[data-pane=right] [data-view=graph]', title: t('viewGraph'), text: t('tourClickGraph'), click: true },
-    { target: '[data-pane=right] .pane-body', title: t('viewGraph'), text: t('tourGraph') },
+    { target: '[data-pane=right] .pane-body', title: t('viewGraph'), text: t('tourGraph'), mobileText: t('tourGraphMobile') },
     { target: '[data-pane=right] [data-view=timeline]', title: t('viewTimeline'), text: t('tourClickTimeline'), click: true },
     { target: '[data-pane=right] .pane-body', title: t('viewTimeline'), text: t('tourTimeline') },
     { target: '[data-app=tour]', title: t('tourEndTitle'), text: t('tourEnd'), end: true },
@@ -43,6 +43,7 @@ export class Tour {
     if (!a.settings.dual) { a.settings.dual = true; a.saveSettings(); }
     a.settings.split = 50;
     a.applyLayout();
+    if (a.isMobile()) a.setMobilePane('left');
     a.left.setView('editor');
     a.right.setView('editor');
     a.left.pathIn.value = '';
@@ -84,6 +85,8 @@ export class Tour {
     this.detachClick();
     const s = this.list[this.i];
     const total = this.list.length - 1;
+    if (s.end && this.app.isMobile()) s.text = t('tourEndMobile');
+    if (s.mobileText && this.app.isMobile()) s.text = s.mobileText;
     const counter = s.start ? '' : `<span class="tour-n">${this.i} / ${total}</span>`;
     const buttons = s.start
       ? `<button class="btn" data-x="skip">${t('tourSkip')}</button><button class="btn primary" data-x="next">${t('tourStart')}</button>`
@@ -94,6 +97,9 @@ export class Tour {
     this.bubble.querySelector('[data-x=skip]')?.addEventListener('click', () => this.stop(true));
     this.bubble.querySelector('[data-x=next]')?.addEventListener('click', () => this.next());
     this.bubble.querySelector('[data-x=finish]')?.addEventListener('click', () => this.stop(true));
+    // Sul telefono si vede un pannello alla volta: mostra quello che contiene l'elemento
+    const paneSel = s.target && /data-pane=(left|right)/.exec(s.target);
+    if (paneSel && this.app.isMobile()) this.app.setMobilePane(paneSel[1]);
     this.target = s.target ? document.querySelector(s.target) : null;
     this.root.classList.toggle('clickable', !!s.click);
     this.root.classList.toggle('centered', !this.target);

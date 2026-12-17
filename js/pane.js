@@ -94,6 +94,8 @@ export class Pane {
       tabSize: s.indent === 'tab' ? 4 : Number(s.indent),
       insertSpaces: s.indent !== 'tab',
       padding: { top: 8 },
+      // Niente copia automatica della selezione negli appunti (comportamento Linux di Monaco)
+      selectionClipboard: false,
     });
     this.editor.onDidFocusEditorText(() => this.app.setActive(this));
     this.model.onDidChangeContent(() => this.onContent());
@@ -328,6 +330,7 @@ export class Pane {
       if (st.empty) { this.app.toast(t('emptyForView'), 'warn'); return; }
       target.setText(this.getText());
       this.app.toast(t('sentAll', { side: t(target.id) }));
+      this.app.afterApply(target);
       return;
     }
     if (!st.ok) { this.app.toast(t('invalidForView'), 'err'); return; }
@@ -336,7 +339,7 @@ export class Pane {
     catch (e) { this.app.toast(t('filterError') + ': ' + e.message, 'err'); return; }
     if (!res.count) { this.app.toast(t('filterNoMatch'), 'warn'); return; }
     target.setValue(res.value);
-    if (target !== this) this.app.toast(t('filterResultOther', { side: t(target.id) }));
+    if (target !== this) { this.app.toast(t('filterResultOther', { side: t(target.id) })); this.app.afterApply(target); }
     else this.app.toast(t('filterResultHere'));
   }
 

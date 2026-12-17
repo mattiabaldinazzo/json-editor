@@ -65,13 +65,37 @@ export class GraphView {
 
   bindPanZoom() {
     // Il trascinamento parte ovunque, anche sopra le schede. Sotto i 4 px resta un clic.
+    // Con due dita (touch): zoom con la distanza tra le dita, spostamento con il punto medio.
     let drag = null;
+    let pinch = null;
+    const pts = new Map();
+    const mid = () => { const [a, b] = [...pts.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
     this.vp.addEventListener('pointerdown', e => {
-      if (e.button !== 0 || e.target.closest('.graph-tools') || e.target.closest('input')) return;
+      if ((e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('.graph-tools') || e.target.closest('input')) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
+        // Seconda dita: annulla il trascinamento e inizia il pinch
+        this.stopZoomAnim();
+        for (const id of pts.keys()) { try { this.vp.setPointerCapture(id); } catch { /* gia rilasciato */ } }
+        const m = mid();
+        pinch = { d: m.d, x: m.x, y: m.y };
+        if (drag) drag.moved = true;
+        return;
+      }
       drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, id: e.pointerId, moved: false };
     });
     this.vp.addEventListener('pointermove', e => {
-      if (!drag) return;
+      if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pts.size === 2) {
+        const m = mid();
+        const r = this.vp.getBoundingClientRect();
+        this.tx += m.x - pinch.x;
+        this.ty += m.y - pinch.y;
+        this.zoomAt(m.d / (pinch.d || 1), m.x - r.left, m.y - r.top);
+        pinch = { d: m.d, x: m.x, y: m.y };
+        return;
+      }
+      if (!drag || e.pointerId !== drag.id) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved) {
         if (Math.hypot(dx, dy) < 4) return;
@@ -84,7 +108,17 @@ export class GraphView {
       this.ty = drag.ty + dy;
       this.applyTransform();
     });
-    const end = () => {
+    const end = e => {
+      pts.delete(e.pointerId);
+      if (pinch) {
+        if (pts.size < 2) pinch = null;
+        // Il dito rimasto riprende il trascinamento da dove si trova
+        if (pts.size === 1) { const [id, p0] = [...pts.entries()][0]; drag = { x: p0.x, y: p0.y, tx: this.tx, ty: this.ty, id, moved: true }; }
+        else drag = null;
+        this.suppressClick = true;
+        setTimeout(() => { this.suppressClick = false; }, 0);
+        return;
+      }
       if (drag && drag.moved) {
         // Evita che il rilascio dopo un trascinamento conti come clic
         this.suppressClick = true;
@@ -230,14 +264,15 @@ export class GraphView {
       return card;
     };
     make(this.value, [], '$', null);
-    // Dimensioni
+    // Dimensioni: sul telefono una scheda non supera la larghezza dello schermo
+    const maxW = matchMedia('(max-width: 760px)').matches ? Math.max(220, window.innerWidth - 90) : 460;
     for (const c of cards) {
       let w = this.measure(c.label) + 60;
       for (const r of c.rows) {
         const keyW = r.key === '' ? 0 : this.measure(String(r.key) + ' : ');
         w = Math.max(w, keyW + Math.min(this.measure(r.text), 360) + (r.childId ? 64 : 44));
       }
-      c.w = Math.min(Math.max(w, 150), 460);
+      c.w = Math.min(Math.max(w, 150), maxW);
       c.h = headH + c.rows.length * rowH + 6;
     }
     // Colonne per profondita
@@ -472,7 +507,9 @@ export class GraphView {
     this.stopZoomAnim();
     // Lascia libero lo spazio dei pulsanti a destra
     const vw = (this.vp.clientWidth || 800) - 56, vh = this.vp.clientHeight || 600;
-    const k = Math.min(1.1, Math.max(0.05, Math.min((vw - 40) / (this.bbox.w || 1), (vh - 40) / (this.bbox.h || 1))));
+    let k = Math.min(1.1, Math.max(0.05, Math.min((vw - 40) / (this.bbox.w || 1), (vh - 40) / (this.bbox.h || 1))));
+    // Sul telefono il testo deve restare leggibile: meglio scorrere che rimpicciolire troppo
+    if (matchMedia('(max-width: 760px)').matches) k = Math.max(k, 0.85);
     this.k = k;
     // Allineato a sinistra: il grafo cresce verso destra quando apri i nodi
     this.tx = 30;

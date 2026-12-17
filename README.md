@@ -35,6 +35,16 @@ Editor JSON evoluto che funziona interamente nel browser. Nessun server, nessun 
 - Tema chiaro di default, tema scuro o automatico dalle impostazioni. Interfaccia in italiano e inglese, dimensione del testo e rientro configurabili.
 - Funziona offline e si può installare come app.
 
+## Telefono
+
+Sotto i 760 px di larghezza l'interfaccia cambia:
+- Un pannello alla volta, scelto con il selettore **Sinistro / Destro** in alto. Il pallino pieno indica che il pannello contiene dati.
+- **Applica** porta il risultato nell'altro pannello e te lo mostra.
+- Le viste (Editor, Albero, Tabella, Grafo, Timeline) sono nella barra in basso; gli strumenti del pannello scorrono in orizzontale.
+- Le azioni generali (scambia, collega, confronta, condividi, tema, tour, impostazioni) sono nel menu in alto a destra.
+- Nel grafo trascini con un dito e fai zoom con due dita.
+- Le finestre si aprono dal basso e i campi di testo non provocano l'ingrandimento automatico di iOS.
+
 ## Privacy
 
 Il vincolo "nessun dato in uscita" è imposto dal browser, non solo dal codice:

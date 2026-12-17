@@ -107,6 +107,7 @@ class App {
     if (!fromHash) this.left.setText(SAMPLE, false);
     this.left.updateStatus();
     this.right.updateStatus();
+    this.updatePaneDots();
     this.bindKeys();
     window.addEventListener('hashchange', () => this.loadFromHash());
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.applyTheme());
@@ -122,7 +123,12 @@ class App {
     bar.innerHTML = `
       <div class="brand">${logo()}<span>${t('appTitle')}</span></div>
       <div class="privacy" title="${t('privacyLong')}">${icon('shield', 16)}<span>${t('privacy')}</span></div>
+      <div class="mswitch" role="tablist" aria-label="${t('panes')}">
+        <button data-mp="left" role="tab"><span class="mdot"></span>${t('paneLeft')}</button>
+        <button data-mp="right" role="tab"><span class="mdot"></span>${t('paneRight')}</button>
+      </div>
       <span class="grow"></span>
+      <button class="ib more-btn" data-more title="${t('menu')}" aria-haspopup="true">${icon('more')}</button>
       <div class="appbar-tools">
         <button class="ib" data-app="layout"></button>
         <button class="ib" data-app="swap" title="${t('swap')}">${icon('swap')}</button>
@@ -147,6 +153,13 @@ class App {
       settings: () => this.showSettings(),
     };
     bar.querySelectorAll('[data-app]').forEach(b => { b.onclick = () => act[b.dataset.app](); });
+    this.actions = act;
+    // Telefono: un pannello alla volta, scelto dal selettore in alto
+    bar.querySelectorAll('[data-mp]').forEach(b => { b.onclick = () => this.setMobilePane(b.dataset.mp); });
+    bar.querySelector('[data-more]').onclick = e => { e.stopPropagation(); this.toggleMoreMenu(); };
+    this.mq = matchMedia('(max-width: 760px)');
+    this.mq.addEventListener('change', () => this.applyLayout());
+    this.mobilePane = 'left';
     this.fileInput = document.createElement('input');
     this.fileInput.type = 'file';
     this.fileInput.accept = IMPORT_ACCEPT;
@@ -159,8 +172,62 @@ class App {
     };
   }
 
+  isMobile() { return !!this.mq && this.mq.matches; }
+
+  // Mostra un solo pannello sugli schermi stretti
+  setMobilePane(id) {
+    this.mobilePane = id === 'right' && this.settings.dual ? 'right' : 'left';
+    const panes = document.getElementById('panes');
+    panes.classList.toggle('show-right', this.mobilePane === 'right');
+    document.querySelectorAll('[data-mp]').forEach(b => {
+      b.classList.toggle('on', b.dataset.mp === this.mobilePane);
+      b.setAttribute('aria-selected', b.dataset.mp === this.mobilePane);
+    });
+    const p = this.mobilePane === 'right' ? this.right : this.left;
+    if (p) { this.setActive(p); requestAnimationFrame(() => { p.layout(); if (p.view !== 'editor') p.renderView(); }); }
+  }
+
+  // Indicatore sul selettore: il pannello contiene dati
+  updatePaneDots() {
+    for (const p of [this.left, this.right]) {
+      const b = document.querySelector(`[data-mp="${p?.id}"] .mdot`);
+      if (b) b.classList.toggle('full', !!p.getText().trim());
+    }
+  }
+
+  toggleMoreMenu(force) {
+    let menu = document.getElementById('more-menu');
+    const open = force !== undefined ? force : !menu;
+    if (menu) { menu.remove(); document.removeEventListener('click', this.closeMore, true); }
+    if (!open) return;
+    const s = this.settings;
+    const dark = this.resolvedTheme() === 'dark';
+    const items = [
+      s.dual && ['swap', 'swap', t('swap')],
+      s.dual && ['sync', 'link', t('syncShort'), s.sync],
+      ['compare', 'diff', t('compare'), this.comparing],
+      ['share', 'share', t('share')],
+      ['theme', dark ? 'sun' : 'moon', dark ? t('themeLight') : t('themeDark')],
+      ['tour', 'help', t('tour')],
+      ['settings', 'gear', t('settings')],
+    ].filter(Boolean);
+    menu = document.createElement('div');
+    menu.id = 'more-menu';
+    menu.className = 'more-menu';
+    menu.innerHTML = items.map(([a, ic, label, on]) => `<button data-a="${a}"${on ? ' class="on"' : ''}>${icon(ic)}<span>${label}</span></button>`).join('');
+    document.body.appendChild(menu);
+    menu.querySelectorAll('[data-a]').forEach(b => { b.onclick = () => { this.toggleMoreMenu(false); this.actions[b.dataset.a](); }; });
+    this.closeMore = e => { if (!e.target.closest('#more-menu') && !e.target.closest('[data-more]')) this.toggleMoreMenu(false); };
+    document.addEventListener('click', this.closeMore, true);
+  }
+
   applyLayout() {
     const dual = this.settings.dual;
+    const mobile = this.isMobile();
+    document.body.classList.toggle('mobile', mobile);
+    document.querySelector('.mswitch').hidden = !dual;
+    if (mobile) this.setMobilePane(this.mobilePane);
+    for (const p of [this.left, this.right]) p?.editor.updateOptions({ lineNumbersMinChars: mobile ? 2 : 5, glyphMargin: false, folding: true, scrollbar: { verticalScrollbarSize: mobile ? 6 : 14, horizontalScrollbarSize: mobile ? 6 : 12 } });
     document.getElementById('panes').classList.toggle('single', !dual);
     const lb = document.querySelector('[data-app=layout]');
     lb.innerHTML = icon(dual ? 'single' : 'split');
@@ -232,7 +299,13 @@ class App {
     return p === this.left ? this.right : this.left;
   }
 
+  // Dopo Applica: sul telefono mostra il pannello che ha ricevuto il risultato
+  afterApply(target) {
+    if (this.isMobile() && target.id !== this.mobilePane) this.setMobilePane(target.id);
+  }
+
   onPaneChanged(p) {
+    this.updatePaneDots();
     if (p === this.left && this.settings.sync && this.settings.dual && !this.comparing) this.syncRight();
   }
 
@@ -529,6 +602,10 @@ function loadMonaco(lang) {
     document.head.appendChild(loader);
   });
 }
+
+// Sui dispositivi touch Monaco annulla un suo timer dei gesti e lo segnala come errore "Canceled": e innocuo.
+window.addEventListener('error', e => { if (e.error && e.error.name === 'Canceled') e.preventDefault(); });
+window.addEventListener('unhandledrejection', e => { if (e.reason && e.reason.name === 'Canceled') e.preventDefault(); });
 
 const app = new App();
 document.documentElement.style.setProperty('--fs', app.settings.fontSize + 'px');
